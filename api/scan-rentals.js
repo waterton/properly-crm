@@ -327,7 +327,7 @@ export default async function handler(req, res) {
         rentJobs.push({ msg: m, payee: payee, pdf: pdf || null });
         continue;
       }
-      if (seen[m.messageId]) { result.skipped++; if (result.recorded.length < 100) result.recorded.push(brief(m, { payee: payee.name })); continue; }   // already booked
+      if (seen[m.messageId] || examinedSet.has(m.messageId)) { result.skipped++; if (result.recorded.length < 100) result.recorded.push(brief(m, { payee: payee.name })); continue; }   // already booked
       const prop = payee.property_id != null ? props.find(p => String(p.id) === String(payee.property_id)) : matchProp((m.subject || '') + ' ' + m.text, props);
       expenseJobs.push({ msg: m, payee: payee, prop: prop });
     }
@@ -337,8 +337,11 @@ export default async function handler(req, res) {
     if (expenseJobs.length) {
       const corpus = expenseJobs.map((j, i) => 'INDEX ' + i + ' | From: ' + j.msg.from + ' | Subject: ' + j.msg.subject + '\n' + (j.msg.text || '').replace(/\r/g, '').slice(0, 1200)).join('\n\n---\n\n').slice(0, 22000);
       const prompt = 'Each block below is a bill or payment notice from an approved payee. For each INDEX, extract the single primary charge. '
-        + 'Return ONLY a JSON array: [{"i": <index number>, "amount": <number, no symbols>, "dueDate": "YYYY-MM-DD or empty", "category": "Utilities|HOA|Property Tax|Management|Insurance|Mortgage|Repairs|Other"}]. '
-        + 'amount is the total amount due or charged. Omit an index only if there is no dollar amount at all.\n\n' + corpus;
+        + 'Return ONLY a JSON array: [{"i": <index number>, "isBill": <true|false>, "amount": <number, no symbols>, "dueDate": "YYYY-MM-DD or empty", "category": "Utilities|HOA|Property Tax|Management|Insurance|Mortgage|Repairs|Other"}]. '
+        + 'amount is the total amount due or charged, and must be a money amount shown as money in the email (with a $ sign, or labeled as amount due / balance / payment). '
+        + 'A number after "#", "Unit", "Lot", "No." or "Account" is a unit or account number, NEVER an amount (e.g. "Statement of account #9.00" means unit 9, not $9). '
+        + 'isBill is false for newsletters, announcements, meeting notices, statements with no charge shown, and anything that is not a request for or record of a payment; set amount 0 then. '
+        + 'If you are not sure of the amount, use 0.\n\n' + corpus;
       try {
         const d = await fetchJSONTimeout('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + GEMINI_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -354,13 +357,13 @@ export default async function handler(req, res) {
     for (let i = 0; i < expenseJobs.length; i++) {
       const j = expenseJobs[i]; const ex = byIndex[i] || {};
       const amt = num(ex.amount);
-      if (amt <= 0) { result.skipped++; continue; }
+      if (amt <= 0 || ex.isBill === false) { result.skipped++; continue; }
       const cat = ex.category ? normCat(ex.category) : normCat(j.payee.category || 'Other');
       const row = {
         id: Date.now() * 1000 + (counter++),
         date: j.msg.received || new Date().toISOString().slice(0, 10),
         property_id: j.prop ? j.prop.id : null,
-        unit_id: null, hoa_id: null,
+        unit_id: null, hoa_id: (cat === 'HOA' && j.prop && j.prop.hoa_id != null) ? j.prop.hoa_id : null,
         category: cat, direction: 'expense', amount: amt,
         payee: (j.payee.name || '').toString().slice(0, 200),
         method: null, source: 'email',
