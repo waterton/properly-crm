@@ -65,6 +65,7 @@ function postApi(path, bodyObj){
 
 var C=[],N=[],F=[],D=[],TX=[],TM=[],A=[],curDet=null,curFilter='all',curPage='dashboard';
 var CAMP=[],ENR=[],SENDLOG=[],DOCS=[];
+var MTG=[]; // meetings scheduled from the CRM (Zoom / Google Meet / in person)
 var DMSG=[]; // drip_messages: reusable, fully-designed marketing emails (subject + HTML w/ embedded images)
 var SCTRL=null; // in-memory copy of Sending Controls (settings.sending_controls) so the UI can explain why a drip is/ isn't sending
 var DRIP_SENDER_MEMBER=null, DRIP_SENDER_ALIAS=''; // default "send from" account (member id) for drips, from settings.default_drip_sender
@@ -698,7 +699,8 @@ async function loadFromDB(light){
       heavy(light ? null : fetchAllRows(base, 'inv_recurring?order=id.asc', headers).catch(function(){return []; })),
       heavy(light ? null : fetchAllRows(base, 'commercial_prospects?order=updated_at.desc', headers).catch(function(){return []; })),
       heavy(light ? null : fetchAllRows(base, 'nc_communities?order=updated_at.desc', headers).catch(function(){return []; })),
-      heavy(light ? null : fetchAllRows(base, 'drip_messages?order=updated_at.desc', headers).catch(function(){return []; }))
+      heavy(light ? null : fetchAllRows(base, 'drip_messages?order=updated_at.desc', headers).catch(function(){return []; })),
+      fetchAllRows(base, 'meetings?start_at=gte.'+encodeURIComponent(new Date(Date.now()-120*86400000).toISOString())+'&order=start_at.asc', headers).catch(function(){return []; })
     ]);
     var rc = results[0], rn = results[1], rf = results[2], rd = results[3], rtx = results[4];
 
@@ -743,6 +745,7 @@ async function loadFromDB(light){
     if(Array.isArray(results[25])) CPROS = results[25];
     if(Array.isArray(results[26])) NC = results[26];
     if(Array.isArray(results[27])) DMSG = results[27];
+    if(Array.isArray(results[28])) MTG = results[28];
     try{ materializeRecurring(); }catch(e){}
     DOCS.forEach(function(d){
       d.id = typeof d.id === 'string' ? parseInt(d.id)||d.id : d.id;
@@ -1845,6 +1848,7 @@ function vc(id){
   var fb=mkBtn('btn btn-g','+ FU','font-size:18px;padding:5px 11px;');(function(cid){fb.addEventListener('click',function(){ofc(cid);});})(id);acts.appendChild(fb);
   var db=mkBtn('btn btn-g','+ DL','font-size:18px;padding:5px 11px;');(function(cid){db.addEventListener('click',function(){odc(cid);});})(id);acts.appendChild(db);
   var camb=mkBtn('btn btn-g','+ Campaign','font-size:18px;padding:5px 11px;');(function(cid){camb.addEventListener('click',function(){ dvQuickAdd(cid); });})(id);acts.appendChild(camb);
+  var mtgb=mkBtn('btn btn-g','+ Meeting','font-size:18px;padding:5px 11px;');(function(cid){mtgb.addEventListener('click',function(){ mtgOpen(cid); });})(id);acts.appendChild(mtgb);
   var delb=mkBtn('btn btn-d','Delete','font-size:18px;padding:5px 11px;margin-left:auto;');(function(cid){delb.addEventListener('click',function(){delc(cid);});})(id);acts.appendChild(delb);
   var body=ge('detBody');body.innerHTML='';
   var isec=mksec('Contact Info');
@@ -1950,6 +1954,7 @@ function vc(id){
   body.appendChild(txsec);
   // Drip campaigns this contact is in + everything campaigns did with them (sent, clicked, replied...).
   var casec=dripContactSection(id);
+  body.appendChild(mtgSection(id));
   body.appendChild(casec);
   var docsec=mksec('Documents');
   var docab=mkBtn('','+ Upload','background:none;border:none;color:var(--accent);cursor:pointer;font-size:18px;margin-left:8px;');
@@ -12474,10 +12479,113 @@ function msgSetMode(raw){
   _msgPreviewRender();
 }
 (function(){ var mm=ge('messageModal'); if(mm) mm.addEventListener('click', function(e){ if(e.target===mm) cm('messageModal'); }); })();
+// ===================== MEETINGS =====================
+// "Schedule meeting" on a contact: Zoom, Google Meet or in person. The server (api/gcal.js) creates the
+// video meeting, puts it on the organizer's Google Calendar with the client + team invited (Google sends
+// the invites), and saves it in `meetings`. api/run-drips.js emails the client a reminder the day before
+// (7:00 am) and about 1 hour before.
+var MTG_ZOOM = null;   // is Zoom set up on the server? (null = not checked yet)
+function mtgFor(cid){ return MTG.filter(function(m){ return String(m.contact_id)===String(cid); }).sort(function(a,b){ return Date.parse(a.start_at)-Date.parse(b.start_at); }); }
+function mtgWhen(m){ return new Date(m.start_at).toLocaleString('en-US',{timeZone:'America/Denver',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); }
+function mtgProv(p){ return p==='zoom'?'Zoom':p==='meet'?'Google Meet':'In person'; }
+
+function mtgSection(cid){
+  var sec=mksec('Meetings');
+  var add=mkBtn('','+ Schedule meeting','background:none;border:none;color:var(--accent);cursor:pointer;font-size:16px;margin-left:8px;');
+  add.addEventListener('click',function(){ mtgOpen(cid); });
+  var hdr=sec.firstChild; if(hdr&&hdr.appendChild) hdr.appendChild(add); else sec.appendChild(add);
+  var list=mtgFor(cid), now=Date.now();
+  var up=list.filter(function(m){ return m.status!=='cancelled' && Date.parse(m.start_at)+ (m.duration_min||30)*60000 > now; });
+  var past=list.filter(function(m){ return up.indexOf(m)<0; }).reverse().slice(0,3);
+  var w=document.createElement('div'), h='';
+  if(!up.length) h+='<div class="dv-muted" style="font-size:16px;padding:4px 0;">No upcoming meetings.</div>';
+  up.forEach(function(m){
+    h+='<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border);"><div style="flex:1;min-width:0;">'
+      +'<div style="font-size:17px;font-weight:600;">'+dvEsc(m.title)+' <span class="dv-pill dv-blue">'+mtgProv(m.provider)+'</span></div>'
+      +'<div class="dv-muted" style="margin-top:3px;">'+mtgWhen(m)+' · '+(m.duration_min||30)+' min'+(m.location?' · '+dvEsc(m.location):'')+'</div>'
+      +(m.join_url?'<div style="margin-top:4px;"><a href="'+dvEsc(m.join_url)+'" target="_blank" rel="noopener" class="dv-link">Join link</a> <span class="dv-link" style="margin-left:10px;" onclick="mtgCopy('+m.id+')">Copy link</span></div>':'')
+      +'</div><button class="btn btn-d dv-sm" onclick="mtgCancel('+m.id+','+cid+')">Cancel</button></div>';
+  });
+  if(past.length){
+    h+='<div style="font-size:14px;text-transform:uppercase;letter-spacing:1px;color:var(--text3);margin:10px 0 2px;">Past / cancelled</div>';
+    past.forEach(function(m){ h+='<div class="dv-muted" style="padding:4px 0;">'+(m.status==='cancelled'?'<s>':'')+dvEsc(m.title)+' — '+mtgWhen(m)+' ('+mtgProv(m.provider)+')'+(m.status==='cancelled'?'</s> cancelled':'')+'</div>'; });
+  }
+  w.innerHTML=h; sec.appendChild(w); return sec;
+}
+function mtgCopy(id){ var m=MTG.find(function(x){ return String(x.id)===String(id); }); if(!m||!m.join_url) return; try{ navigator.clipboard.writeText(m.join_url); dvToast('Link copied'); }catch(e){ prompt('Copy the link:', m.join_url); } }
+
+function mtgAccounts(){
+  var out=[]; var acc=(typeof gmailState!=='undefined'&&gmailState.connectedAccounts)?gmailState.connectedAccounts:{};
+  Object.keys(acc).forEach(function(id){ var m=TM.find(function(t){ return String(t.id)===String(id); }); out.push({id:id, label:(m?fn(m):'Account')+' — '+(acc[id].email||'')}); });
+  return out;
+}
+function mtgMyMember(){ var u=(typeof currentUser!=='undefined'&&currentUser)?currentUser:null; var m=u&&u.email?TM.find(function(t){ return t.email&&t.email.toLowerCase()===u.email.toLowerCase(); }):null; return m?String(m.id):null; }
+
+async function mtgOpen(cid){
+  var ct=gc(cid); if(!ct) return;
+  if(MTG_ZOOM===null){ try{ var r=await postApi('/api/gcal',{action:'meeting_status'}); var j=await r.json(); MTG_ZOOM=!!(j&&j.zoom); }catch(e){ MTG_ZOOM=false; } }
+  var accts=mtgAccounts(), me=mtgMyMember();
+  var defAcct = (me && accts.some(function(a){ return a.id===me; })) ? me : (DRIP_SENDER_MEMBER && accts.some(function(a){ return a.id===String(DRIP_SENDER_MEMBER); }) ? String(DRIP_SENDER_MEMBER) : (accts[0]&&accts[0].id));
+  var tmr=new Date(Date.now()+86400000).toLocaleDateString('en-CA',{timeZone:'America/Denver'});
+  window._mtg={cid:cid, provider: MTG_ZOOM?'zoom':'meet'};
+  var team=TM.filter(function(m){ return m.email; });
+  var b='<div class="fg"><label class="fl">Title</label><input class="fi" id="mtgTitle" value="'+dvEsc('Meeting with '+(ct.first||fn(ct)))+'"></div>'
+    +'<div class="frow" style="display:flex;gap:10px;"><div class="fg" style="flex:1;"><label class="fl">Date</label><input class="fi" type="date" id="mtgDate" value="'+tmr+'"></div>'
+    +'<div class="fg" style="flex:1;"><label class="fl">Time (Utah)</label><input class="fi" type="time" id="mtgTime" value="10:00"></div>'
+    +'<div class="fg" style="flex:1;"><label class="fl">Length</label><select class="fsel" id="mtgDur">'+[15,30,45,60,90,120].map(function(d){ return '<option value="'+d+'"'+(d===30?' selected':'')+'>'+d+' min</option>'; }).join('')+'</select></div></div>'
+    +'<div class="fg"><label class="fl">How</label><div class="dv-seg" id="mtgProv">'
+      +'<div data-p="zoom" class="'+(MTG_ZOOM?'on':'')+'" onclick="mtgSetProv(\'zoom\')" '+(MTG_ZOOM?'':'title="Zoom isn’t connected yet"')+'>Zoom</div>'
+      +'<div data-p="meet" class="'+(MTG_ZOOM?'':'on')+'" onclick="mtgSetProv(\'meet\')">Google Meet</div>'
+      +'<div data-p="in_person" onclick="mtgSetProv(\'in_person\')">In person</div></div>'
+      +(MTG_ZOOM?'':'<div class="dv-muted" style="margin-top:6px;">Zoom isn’t connected yet — Google Meet works now.</div>')
+      +'<input class="fi" id="mtgLoc" placeholder="Address or place" style="margin-top:8px;display:none;"></div>'
+    +'<div class="fg"><label class="fl">Put it on this Google Calendar</label><select class="fsel" id="mtgAcct">'+(accts.length?accts.map(function(a){ return '<option value="'+a.id+'"'+(a.id===defAcct?' selected':'')+'>'+dvEsc(a.label)+'</option>'; }).join(''):'<option value="">No Google account connected — connect one on the Gmail tab</option>')+'</select></div>'
+    +'<div class="fg"><label class="fl">Invite</label>'
+      +'<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(ct.email||'')+'"'+(ct.email?' checked':' disabled')+'><div><b>'+dvEsc(fn(ct))+'</b> <span class="dv-muted">'+dvEsc(ct.email||'no email on file')+'</span></div></label>'
+      +team.map(function(m){ return '<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(m.email)+'"'+(String(m.id)===me?' checked':'')+'><div>'+dvEsc(fn(m))+' <span class="dv-muted">'+dvEsc(m.email)+'</span></div></label>'; }).join('')
+      +'<input class="fi" id="mtgMore" placeholder="Other emails, separated by commas (optional)" style="margin-top:8px;"></div>'
+    +'<div class="fg"><label class="fl">Notes <span style="font-weight:400;text-transform:none;color:var(--text3);">(shown in the calendar invite)</span></label><textarea class="fi" id="mtgNotes" rows="2"></textarea></div>'
+    +'<div class="dv-note">Everyone checked gets a Google Calendar invite. '+dvEsc(ct.first||'The client')+' also gets reminder emails from '+dvEsc(DRIP_SENDER_ALIAS||'your sending address')+' the day before (7:00 am) and about 1 hour before'+(dvLangOf(ct)==='es'?', in Spanish':'')+'.</div>';
+  dvModal('Schedule a meeting', b, '<button class="btn btn-g" onclick="dvClose()">Cancel</button><button class="btn btn-p" id="mtgSaveBtn" onclick="mtgSave()">Schedule &amp; send invites</button>');
+}
+function mtgSetProv(p){
+  if(p==='zoom' && !MTG_ZOOM){ alert('Zoom isn’t connected yet. Use Google Meet for now, or finish the Zoom setup.'); return; }
+  window._mtg.provider=p;
+  document.querySelectorAll('#mtgProv div').forEach(function(d){ d.classList.toggle('on', d.getAttribute('data-p')===p); });
+  ge('mtgLoc').style.display = p==='in_person' ? 'block' : 'none';
+}
+function mtgSave(){
+  var M=window._mtg, ct=gc(M.cid);
+  var acct=ge('mtgAcct').value; if(!acct){ alert('Connect a Google account on the Gmail tab first.'); return; }
+  var att=[].slice.call(document.querySelectorAll('.mtgInv:checked')).map(function(x){ return x.value; }).filter(Boolean)
+    .concat((ge('mtgMore').value||'').split(/[,;\s]+/).filter(function(e){ return /@/.test(e); }));
+  if(M.provider==='in_person' && !(ge('mtgLoc').value||'').trim()){ alert('Add the address or place.'); return; }
+  var body={ action:'meeting_create', memberId:acct, createdBy:dvMe(), meeting:{
+    contactId:M.cid, title:(ge('mtgTitle').value||'').trim()||'Meeting', date:ge('mtgDate').value, time:ge('mtgTime').value,
+    duration:+ge('mtgDur').value, provider:M.provider, location:(ge('mtgLoc').value||'').trim(), attendees:att, notes:(ge('mtgNotes').value||'').trim() } };
+  var btn=ge('mtgSaveBtn'); btn.disabled=true; btn.textContent='Scheduling…';
+  postApi('/api/gcal', body).then(function(r){ return r.json(); }).then(function(res){
+    if(!res || !res.ok){ alert('Could not schedule it: '+((res&&res.error)||'unknown error')); btn.disabled=false; btn.textContent='Schedule & send invites'; return; }
+    MTG.push(res.meeting); dvClose();
+    dvToast('Scheduled — invites sent'+(res.meeting.join_url?' · link on the contact page':''));
+    try{ vc(M.cid); }catch(e){}
+    if(typeof CAL!=='undefined'){ CAL.gcalLastFetch=0; }
+  }).catch(function(e){ alert('Could not schedule it: '+e.message); btn.disabled=false; btn.textContent='Schedule & send invites'; });
+}
+function mtgCancel(id, cid){
+  var m=MTG.find(function(x){ return String(x.id)===String(id); }); if(!m) return;
+  if(!confirm('Cancel “'+m.title+'” on '+mtgWhen(m)+'?\n\nEveryone invited gets a cancellation from Google Calendar'+(m.provider==='zoom'?', and the Zoom meeting is deleted':'')+'. No more reminder emails go out.')) return;
+  postApi('/api/gcal',{action:'meeting_cancel', id:id}).then(function(r){ return r.json(); }).then(function(res){
+    if(!res||!res.ok){ alert('Could not cancel: '+((res&&res.error)||'unknown error')); return; }
+    m.status='cancelled'; dvToast('Meeting cancelled'+((res.problems||[]).length?' (note: '+res.problems.join('; ')+')':''));
+    try{ vc(cid); }catch(e){}
+  }).catch(function(e){ alert('Could not cancel: '+e.message); });
+}
+
 // The app runs inside one closure, so the inline onclick="..." handlers in the drip screens can't
 // see these functions unless they're put on window.
 window.DV = DV;
-Object.assign(window, {ge:ge, dvObSendNow:dvObSendNow, dvResubscribe:dvResubscribe, dvFillUnsubBox:dvFillUnsubBox, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvGo:dvGo, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges, vc:vc, sp:sp});
+Object.assign(window, {ge:ge, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
 // ===================== END DRIP CAMPAIGNS =====================
 
 

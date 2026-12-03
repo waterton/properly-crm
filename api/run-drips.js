@@ -908,6 +908,72 @@ async function processFollowupReminders(result) {
   }
 }
 
+
+// ===================== MEETING REMINDERS (to the client) =====================
+// For meetings scheduled from the CRM (table `meetings`): a reminder the day before at 7:00 am Mountain
+// and another about 1 hour before, sent to the client (and any other non-team invitees) from the shared
+// address, in English or Spanish to match the contact. Deduped through reminder_log
+// (deadlineType 'Meeting', deadlineId = meeting id, daysBefore -100001 = day before, -100002 = 1 hour).
+async function processMeetingReminders(result) {
+  const now = Date.now();
+  const rows = await supaGet('meetings?status=eq.scheduled&start_at=gte.' + encodeURIComponent(new Date(now).toISOString())
+    + '&start_at=lte.' + encodeURIComponent(new Date(now + 2 * DAY_MS).toISOString()) + '&limit=200');
+  if (!Array.isArray(rows) || !rows.length) return;
+  const team = await supaGet('team?select=email&limit=50');
+  const teamSet = {}; (Array.isArray(team) ? team : []).forEach(t => { if (t.email) teamSet[t.email.toLowerCase()] = 1; });
+  const tokens = await supaGet('gmail_tokens?select=email&limit=50');
+  (Array.isArray(tokens) ? tokens : []).forEach(t => { if (t.email) teamSet[t.email.toLowerCase()] = 1; });
+  if (SEND_AS && SEND_AS.fromEmail) teamSet[SEND_AS.fromEmail] = 1;
+  const sender = (await getDefaultDripSender()) || ((((await supaGet('gmail_tokens?select=member_id&limit=1')) || [])[0]) || {}).member_id;
+  if (!sender) { result.reminders.errors.push('No sending account for meeting reminders'); return; }
+  let tok = null;
+  const today = todayMtn(), tomorrow = addDaysStr(today, 1);
+  for (const mt of rows) {
+    const start = Date.parse(mt.start_at);
+    const kinds = [];
+    if (mt.date === tomorrow && nowHmMtn() >= '07:00') kinds.push(-100001);
+    if (start - now <= 65 * 60000 && start > now) kinds.push(-100002);
+    if (!kinds.length) continue;
+    let c = null;
+    if (mt.contact_id != null) { const cs = await supaGet('contacts?id=eq.' + encodeURIComponent(mt.contact_id) + '&select=first,last,email,emails,lang&limit=1'); c = Array.isArray(cs) && cs[0]; }
+    const toList = (Array.isArray(mt.attendees) ? mt.attendees : []).filter(e => e && !teamSet[String(e).toLowerCase()]);
+    if (!toList.length && c) contactEmails(c).slice(0, 1).forEach(e => toList.push(e));
+    if (!toList.length) continue;
+    const es = c && String(c.lang || '').toLowerCase() === 'es';
+    for (const k of kinds) {
+      result.reminders.checked++;
+      const row = { id: newSmallId(), deadlineId: mt.id, transactionId: null, contactId: mt.contact_id || null, deadlineType: 'Meeting',
+        deadlineDate: mt.date, daysBefore: k, sentTo: toList.join(', '), status: 'pending', error: '', sentAt: new Date().toISOString() };
+      const claim = await supaUpsert('reminder_log', [row]);
+      if (!claim.ok) { result.reminders.skipped++; continue; }
+      if (!tok) tok = await getAccessToken(sender);
+      if (tok.error) { row.status = 'failed'; row.error = tok.error; await supaUpsert('reminder_log', [row]); result.reminders.failed++; continue; }
+      const when = new Date(start).toLocaleString(es ? 'es-US' : 'en-US', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      const timeOnly = new Date(start).toLocaleTimeString(es ? 'es-US' : 'en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+      const soon = k === -100002;
+      const first = (c && c.first) || (es ? '' : 'there');
+      const e = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const how = mt.provider === 'in_person' ? (es ? 'Lugar: ' : 'Where: ') + e(mt.location || '') : '';
+      const btn = mt.join_url ? '<p style="margin:18px 0;"><a href="' + e(mt.join_url) + '" style="background:#1E4C84;color:#fff;text-decoration:none;padding:11px 22px;border-radius:6px;font-weight:bold;display:inline-block;">'
+        + (es ? 'Unirse a la reunión' : 'Join the meeting') + ' (' + (mt.provider === 'zoom' ? 'Zoom' : 'Google Meet') + ')</a></p>'
+        + '<p style="font-size:13px;color:#777;">' + e(mt.join_url) + (mt.zoom_password ? '<br>' + (es ? 'Código: ' : 'Passcode: ') + e(mt.zoom_password) : '') + '</p>' : '';
+      const subject = es ? ('Recordatorio: ' + mt.title + (soon ? ' hoy a las ' + timeOnly : ' mañana a las ' + timeOnly))
+                         : ('Reminder: ' + mt.title + (soon ? ' today at ' + timeOnly : ' tomorrow at ' + timeOnly));
+      const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.55;color:#222;max-width:560px;">'
+        + '<p>' + (es ? 'Hola' : 'Hi') + (first ? ' ' + e(first) : '') + ',</p>'
+        + '<p>' + (es ? (soon ? 'Le recordamos que nuestra reunión empieza pronto:' : 'Le recordamos nuestra reunión de mañana:') : (soon ? 'Just a reminder that our meeting starts soon:' : 'Just a reminder about our meeting tomorrow:')) + '</p>'
+        + '<p style="font-size:17px;"><b>' + e(mt.title) + '</b><br>' + e(when) + ' (' + (es ? 'hora de Utah' : 'Utah time') + ')' + (how ? '<br>' + how : '') + '</p>'
+        + btn
+        + '<p>' + (es ? 'Si necesita cambiar la hora, solo responda a este correo.' : 'If you need to reschedule, just reply to this email.') + '</p>'
+        + '<p>Palacios Baker Real Estate</p></div>';
+      const sent = await gmailSend(tok.accessToken, toList.join(', '), subject, html, undefined, fromFor(sender));
+      row.status = sent.error ? 'failed' : 'sent'; row.error = sent.error || '';
+      await supaUpsert('reminder_log', [row]);
+      if (sent.error) { result.reminders.failed++; result.reminders.errors.push(sent.error); } else result.reminders.sent++;
+    }
+  }
+}
+
 // ===================== AUTH + HANDLER =====================
 async function authorized(req) {
   const secret = process.env.CRON_SECRET;
@@ -1001,7 +1067,7 @@ export default async function handler(req, res) {
   }
 
   // 3. Transaction reminders (separate from drips).
-  try { if (CTRL.master && CTRL.reminders) { await processReminders(result); await processFollowupReminders(result); } }
+  try { if (CTRL.master && CTRL.reminders) { await processReminders(result); await processFollowupReminders(result); await processMeetingReminders(result); } }
   catch (e) { result.reminders.errors.push('Reminder error: ' + e.message); }
 
   try { await setSetting('drip_health', health); } catch (e) {}
