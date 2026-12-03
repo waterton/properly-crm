@@ -12565,10 +12565,11 @@ async function mtgOpen(cid){
       +(MTG_ZOOM?'':'<div class="dv-muted" style="margin-top:6px;">Zoom isn’t connected yet — Google Meet works now.</div>')
       +'<input class="fi" id="mtgLoc" placeholder="Address or place" style="margin-top:8px;display:none;">'
       +'<label id="mtgRecWrap" class="dv-pick" style="margin-top:6px;border:none;display:'+(MTG_ZOOM?'flex':'none')+';"><input type="checkbox" id="mtgRec" checked><div>Record automatically to the Zoom cloud <span class="dv-muted">(Zoom announces the recording when it starts)</span></div></label></div>'
-    +'<div class="fg"><label class="fl">Put it on this Google Calendar</label><select class="fsel" id="mtgAcct">'+(accts.length?accts.map(function(a){ return '<option value="'+a.id+'"'+(a.id===defAcct?' selected':'')+'>'+dvEsc(a.label)+'</option>'; }).join(''):'<option value="">No Google account connected — connect one on the Gmail tab</option>')+'</select></div>'
+    +'<div class="fg"><label class="fl">Add to these team calendars</label>'
+      +mtgTeamCals().map(function(t){ return '<label class="dv-pick"><input type="checkbox" class="mtgCal" data-mid="'+t.id+'" data-conn="'+(t.connected?1:0)+'" value="'+dvEsc(t.email)+'"'+(t.id===me?' checked':'')+'><div>'+dvEsc(t.name)+' <span class="dv-muted">'+dvEsc(t.email)+'</span></div></label>'; }).join('')
+      +(accts.length?'':'<div class="dv-muted" style="margin-top:6px;color:var(--danger);">No Google account is connected yet — connect one on the Gmail tab.</div>')+'</div>'
     +'<div class="fg"><label class="fl">Invite</label>'
       +'<div id="mtgClientRow">'+mtgClientRow(ct)+'</div>'
-      +team.map(function(m){ return '<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(m.email)+'"'+(String(m.id)===me?' checked':'')+'><div>'+dvEsc(fn(m))+' <span class="dv-muted">'+dvEsc(m.email)+'</span></div></label>'; }).join('')
       +'<input class="fi" id="mtgMore" placeholder="Other emails, separated by commas (optional)" style="margin-top:8px;"></div>'
     +'<div class="fg"><label class="fl">Notes <span style="font-weight:400;text-transform:none;color:var(--text3);">(shown in the calendar invite)</span></label><textarea class="fi" id="mtgNotes" rows="2"></textarea></div>'
     +'<div class="dv-note">Everyone checked gets a Google Calendar invite. Invited clients (anyone not on the team) also get reminder emails from '+dvEsc(DRIP_SENDER_ALIAS||'your sending address')+' the day before (7:00 am) and about 1 hour before, in Spanish if their contact is set to Spanish.</div>';
@@ -12577,6 +12578,14 @@ async function mtgOpen(cid){
     window._mtg.cid = c ? c.id : null;
     ge('mtgClientRow').innerHTML = mtgClientRow(c||{});
     var t=ge('mtgTitle'); if(t && (t.value==='Meeting' || /^Meeting with /.test(t.value))) t.value = c ? 'Meeting with '+(c.first||fn(c)) : 'Meeting';
+  });
+}
+// Team members and the Google calendar each one uses (their connected Google account if they have one).
+function mtgTeamCals(){
+  var acc=(typeof gmailState!=='undefined'&&gmailState.connectedAccounts)?gmailState.connectedAccounts:{};
+  return TM.filter(function(m){ return m.email || acc[String(m.id)]; }).map(function(m){
+    var a=acc[String(m.id)];
+    return { id:String(m.id), name:fn(m), email:(a&&a.email)||m.email, connected:!!a };
   });
 }
 function mtgClientRow(ct){
@@ -12592,8 +12601,18 @@ function mtgSetProv(p){
 }
 function mtgSave(){
   var M=window._mtg;
-  var acct=ge('mtgAcct').value; if(!acct){ alert('Connect a Google account on the Gmail tab first.'); return; }
-  var att=[].slice.call(document.querySelectorAll('.mtgInv:checked')).map(function(x){ return x.value; }).filter(Boolean)
+  // The meeting is created on one checked person's calendar (the organizer: you if you're checked and
+  // connected, otherwise the first checked person with Google connected); everyone else checked is invited,
+  // which puts it on their calendars too.
+  var cals=[].slice.call(document.querySelectorAll('.mtgCal:checked'));
+  if(!cals.length){ alert('Check at least one team calendar.'); return; }
+  var me=mtgMyMember(), conn=cals.filter(function(x){ return x.getAttribute('data-conn')==='1'; });
+  var orgEl = conn.find(function(x){ return x.getAttribute('data-mid')===me; }) || conn[0];
+  var acct = orgEl ? orgEl.getAttribute('data-mid') : (DRIP_SENDER_MEMBER && gmailState.connectedAccounts[String(DRIP_SENDER_MEMBER)] ? String(DRIP_SENDER_MEMBER) : Object.keys(gmailState.connectedAccounts||{})[0]);
+  if(!acct){ alert('Connect a Google account on the Gmail tab first.'); return; }
+  var orgEmail = orgEl ? orgEl.value.toLowerCase() : '';
+  var att=cals.map(function(x){ return x.value; }).filter(function(e){ return e && e.toLowerCase()!==orgEmail; })
+    .concat([].slice.call(document.querySelectorAll('.mtgInv:checked')).map(function(x){ return x.value; }).filter(Boolean))
     .concat((ge('mtgMore').value||'').split(/[,;\s]+/).filter(function(e){ return /@/.test(e); }));
   if(M.provider==='in_person' && !(ge('mtgLoc').value||'').trim()){ alert('Add the address or place.'); return; }
   var body={ action:'meeting_create', memberId:acct, createdBy:dvMe(), meeting:{
