@@ -303,7 +303,7 @@ async function handleMeeting(req, res, action) {
     const zr = await fetch('https://api.zoom.us/v2/users/' + encodeURIComponent(host) + '/meetings', {
       method: 'POST', headers: { Authorization: 'Bearer ' + zt, 'Content-Type': 'application/json' },
       body: JSON.stringify({ topic: title, type: 2, start_time: wall(m.date, m.time), timezone: 'America/Denver', duration: dur,
-        settings: { join_before_host: true, waiting_room: false, mute_upon_entry: false } })
+        settings: { join_before_host: true, waiting_room: false, mute_upon_entry: false, auto_recording: m.record ? 'cloud' : 'none' } })
     });
     const zj = await zr.json();
     if (!zj.join_url) return res.status(400).json({ error: 'Zoom could not create the meeting: ' + (zj.message || zr.status) });

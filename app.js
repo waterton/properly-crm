@@ -12538,7 +12538,8 @@ async function mtgOpen(cid){
       +'<div data-p="meet" class="'+(MTG_ZOOM?'':'on')+'" onclick="mtgSetProv(\'meet\')">Google Meet</div>'
       +'<div data-p="in_person" onclick="mtgSetProv(\'in_person\')">In person</div></div>'
       +(MTG_ZOOM?'':'<div class="dv-muted" style="margin-top:6px;">Zoom isn’t connected yet — Google Meet works now.</div>')
-      +'<input class="fi" id="mtgLoc" placeholder="Address or place" style="margin-top:8px;display:none;"></div>'
+      +'<input class="fi" id="mtgLoc" placeholder="Address or place" style="margin-top:8px;display:none;">'
+      +'<label id="mtgRecWrap" class="dv-pick" style="margin-top:6px;border:none;display:'+(MTG_ZOOM?'flex':'none')+';"><input type="checkbox" id="mtgRec" checked><div>Record automatically to the Zoom cloud <span class="dv-muted">(Zoom announces the recording when it starts)</span></div></label></div>'
     +'<div class="fg"><label class="fl">Put it on this Google Calendar</label><select class="fsel" id="mtgAcct">'+(accts.length?accts.map(function(a){ return '<option value="'+a.id+'"'+(a.id===defAcct?' selected':'')+'>'+dvEsc(a.label)+'</option>'; }).join(''):'<option value="">No Google account connected — connect one on the Gmail tab</option>')+'</select></div>'
     +'<div class="fg"><label class="fl">Invite</label>'
       +'<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(ct.email||'')+'"'+(ct.email?' checked':' disabled')+'><div><b>'+dvEsc(fn(ct))+'</b> <span class="dv-muted">'+dvEsc(ct.email||'no email on file')+'</span></div></label>'
@@ -12553,6 +12554,7 @@ function mtgSetProv(p){
   window._mtg.provider=p;
   document.querySelectorAll('#mtgProv div').forEach(function(d){ d.classList.toggle('on', d.getAttribute('data-p')===p); });
   ge('mtgLoc').style.display = p==='in_person' ? 'block' : 'none';
+  if(ge('mtgRecWrap')) ge('mtgRecWrap').style.display = p==='zoom' ? 'flex' : 'none';
 }
 function mtgSave(){
   var M=window._mtg, ct=gc(M.cid);
@@ -12562,7 +12564,7 @@ function mtgSave(){
   if(M.provider==='in_person' && !(ge('mtgLoc').value||'').trim()){ alert('Add the address or place.'); return; }
   var body={ action:'meeting_create', memberId:acct, createdBy:dvMe(), meeting:{
     contactId:M.cid, title:(ge('mtgTitle').value||'').trim()||'Meeting', date:ge('mtgDate').value, time:ge('mtgTime').value,
-    duration:+ge('mtgDur').value, provider:M.provider, location:(ge('mtgLoc').value||'').trim(), attendees:att, notes:(ge('mtgNotes').value||'').trim() } };
+    duration:+ge('mtgDur').value, provider:M.provider, record:(M.provider==='zoom' && ge('mtgRec') && ge('mtgRec').checked), location:(ge('mtgLoc').value||'').trim(), attendees:att, notes:(ge('mtgNotes').value||'').trim() } };
   var btn=ge('mtgSaveBtn'); btn.disabled=true; btn.textContent='Scheduling…';
   postApi('/api/gcal', body).then(function(r){ return r.json(); }).then(function(res){
     if(!res || !res.ok){ alert('Could not schedule it: '+((res&&res.error)||'unknown error')); btn.disabled=false; btn.textContent='Schedule & send invites'; return; }
