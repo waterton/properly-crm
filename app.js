@@ -1081,7 +1081,7 @@ function pl(p){return p==='hot'?'HOT':p==='warn'?'SOON':'OK';}
 function pb(p){return p==='hot'?'b-hot':p==='warn'?'b-warn':'b-ok';}
 function ge(id){return document.getElementById(id);}
 function ck(){var s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('width','9');s.setAttribute('height','9');s.setAttribute('fill','none');s.setAttribute('stroke','#0d0f14');s.setAttribute('stroke-width','3');s.setAttribute('viewBox','0 0 24 24');var p=document.createElementNS('http://www.w3.org/2000/svg','polyline');p.setAttribute('points','20,6 9,17 4,12');s.appendChild(p);return s;}
-var pn={briefing:'Daily Briefing',dashboard:'Dashboard',pipeline:'Pipeline',contacts:'Contacts',followups:'Follow-ups',notes:'Notes',deadlines:'Deadlines',documents:'Documents',tc:'Transactions',scanner:'Doc Scanner',cardscanner:'Card Scanner',calendar:'Calendar',team:'Team',gmail:'Gmail',mls:'MLS Search',drips:'Drip Campaigns',investments:'Properties',hardmoney:'Hard Money'};
+var pn={briefing:'Daily Briefing',dashboard:'Dashboard',pipeline:'Pipeline',contacts:'Contacts',followups:'Follow-ups',notes:'Notes',deadlines:'Deadlines',documents:'Documents',tc:'Transactions',scanner:'Doc Scanner',cardscanner:'Card Scanner',calendar:'Calendar',team:'Team',gmail:'Gmail',mls:'MLS Search',drips:'Drip Campaigns',meetings:'Meetings',investments:'Properties',hardmoney:'Hard Money'};
 function sp(id, fromHistory){
   if(IS_RESTRICTED && (id==='investments'||id==='hardmoney')) id='dashboard';   // limited users can't open Investments
   curPage=id;
@@ -1129,6 +1129,7 @@ function sp(id, fromHistory){
   else if(id==='cardscanner')initCardScanner();
   else if(id==='calendar')initCalendar();
   else if(id==='team')initTeam();
+  else if(id==='meetings')renderMeetingsPage();
   else if(id==='gmail')initGmail();
   else if(id==='mls')initMLS();
 }
@@ -10203,6 +10204,7 @@ function gmailAutoRefresh(){
 setInterval(gmailAutoRefresh, 120000);
 window.addEventListener('focus', gmailAutoRefresh);
 ge('nav-drips').addEventListener('click',function(){sp('drips');});
+ge('nav-meetings') && ge('nav-meetings').addEventListener('click',function(){sp('meetings');});
 (function(){ var ni=ge('nav-investments'); if(ni) ni.addEventListener('click',function(){sp('investments');}); })();
 (function(){ var nh=ge('nav-hardmoney'); if(nh) nh.addEventListener('click',function(){sp('hardmoney');}); })();
 (function(){ var nd=ge('nav-dealsheet'); if(nd) nd.addEventListener('click',function(){sp('dealsheet');}); })();
@@ -10587,7 +10589,7 @@ var NAV_GROUPS=[
   ['Home',        ['nav-briefing','nav-pipeline']],
   ['Clients',     ['nav-contacts','nav-followups','nav-notes','nav-drips']],
   ['Deals',       ['nav-tc','nav-listings','nav-dealsheet','nav-documents','nav-deadlines']],
-  ['Tools',       ['nav-gmail','nav-calendar','nav-scanner','nav-cardscanner','nav-newconstruction','nav-team']],
+  ['Tools',       ['nav-gmail','nav-calendar','nav-meetings','nav-scanner','nav-cardscanner','nav-newconstruction','nav-team']],
   ['Commercial',  ['nav-commercial','nav-loi']],
   ['Investments', ['nav-investments','nav-hardmoney']]
 ];
@@ -12512,6 +12514,26 @@ function mtgSection(cid){
   }
   w.innerHTML=h; sec.appendChild(w); return sec;
 }
+
+// ---- Meetings page (Tools → Meetings): every scheduled meeting, plus "+ Schedule meeting" ----
+function renderMeetingsPage(){
+  var root=ge('meetingsRoot'); if(!root) return;
+  var now=Date.now();
+  var all=MTG.slice().sort(function(a,b){ return Date.parse(a.start_at)-Date.parse(b.start_at); });
+  var up=all.filter(function(m){ return m.status!=='cancelled' && Date.parse(m.start_at)+(m.duration_min||30)*60000>now; });
+  var past=all.filter(function(m){ return up.indexOf(m)<0; }).reverse().slice(0,15);
+  var row=function(m, isUp){
+    var ct=m.contact_id!=null?gc(m.contact_id):null;
+    return '<div class="dv-obx" style="'+(isUp?'':'opacity:.7;')+'"><div class="dv-tm" style="width:150px;">'+mtgWhen(m)+'</div><div style="flex:1;min-width:0;">'
+      +'<div style="font-weight:700;">'+(m.status==='cancelled'?'<s>':'')+dvEsc(m.title)+(m.status==='cancelled'?'</s> <span class="dv-pill dv-gray">CANCELLED</span>':'')+' <span class="dv-pill dv-blue">'+mtgProv(m.provider)+'</span></div>'
+      +'<div class="dv-muted">'+(ct?'<span class="dv-link" onclick="vc('+ct.id+')">'+dvEsc(fn(ct))+'</span> · ':'')+(m.duration_min||30)+' min'+(m.location?' · '+dvEsc(m.location):'')+'</div></div>'
+      +(isUp?'<div class="dv-row">'+(m.join_url?'<a class="btn btn-g dv-sm" href="'+dvEsc(m.join_url)+'" target="_blank" rel="noopener">Join</a><button class="btn btn-g dv-sm" onclick="mtgCopy('+m.id+')">Copy link</button>':'')+'<button class="btn btn-d dv-sm" onclick="mtgCancel('+m.id+','+(m.contact_id!=null?m.contact_id:'null')+')">Cancel</button></div>':'')+'</div>';
+  };
+  root.innerHTML='<div style="max-width:1000px;"><div class="dv-row dv-between dv-wrap" style="margin-bottom:14px;gap:12px;"><div><div style="font-size:20px;font-weight:700;">Meetings</div><div class="dv-muted">Zoom, Google Meet and in-person meetings scheduled from the CRM. Invites go out from Google Calendar; clients get reminder emails the day before and an hour before.</div></div>'
+    +'<button class="btn btn-p" onclick="mtgOpen(null)">+ Schedule meeting</button></div>'
+    +'<div class="dv-dayh">Upcoming</div>'+(up.length?up.map(function(m){ return row(m,true); }).join(''):'<div class="dv-muted" style="padding:6px 2px;">Nothing scheduled.</div>')
+    +(past.length?'<div class="dv-dayh">Past &amp; cancelled</div>'+past.map(function(m){ return row(m,false); }).join(''):'')+'</div>';
+}
 function mtgCopy(id){ var m=MTG.find(function(x){ return String(x.id)===String(id); }); if(!m||!m.join_url) return; try{ navigator.clipboard.writeText(m.join_url); dvToast('Link copied'); }catch(e){ prompt('Copy the link:', m.join_url); } }
 
 function mtgAccounts(){
@@ -12522,14 +12544,17 @@ function mtgAccounts(){
 function mtgMyMember(){ var u=(typeof currentUser!=='undefined'&&currentUser)?currentUser:null; var m=u&&u.email?TM.find(function(t){ return t.email&&t.email.toLowerCase()===u.email.toLowerCase(); }):null; return m?String(m.id):null; }
 
 async function mtgOpen(cid){
-  var ct=gc(cid); if(!ct) return;
+  var ct=cid!=null?gc(cid):null;
+  if(cid!=null && !ct) return;
+  if(!ct) ct={id:null, first:'', last:'', email:'', lang:'en'};   // opened from the Meetings page: pick the contact in the form
   if(MTG_ZOOM===null){ try{ var r=await postApi('/api/gcal',{action:'meeting_status'}); var j=await r.json(); MTG_ZOOM=!!(j&&j.zoom); }catch(e){ MTG_ZOOM=false; } }
   var accts=mtgAccounts(), me=mtgMyMember();
   var defAcct = (me && accts.some(function(a){ return a.id===me; })) ? me : (DRIP_SENDER_MEMBER && accts.some(function(a){ return a.id===String(DRIP_SENDER_MEMBER); }) ? String(DRIP_SENDER_MEMBER) : (accts[0]&&accts[0].id));
   var tmr=new Date(Date.now()+86400000).toLocaleDateString('en-CA',{timeZone:'America/Denver'});
   window._mtg={cid:cid, provider: MTG_ZOOM?'zoom':'meet'};
   var team=TM.filter(function(m){ return m.email; });
-  var b='<div class="fg"><label class="fl">Title</label><input class="fi" id="mtgTitle" value="'+dvEsc('Meeting with '+(ct.first||fn(ct)))+'"></div>'
+  var b=(ct.id==null?'<div class="fg"><label class="fl">Contact <span style="font-weight:400;text-transform:none;color:var(--text3);">(optional — leave blank for a team-only meeting)</span></label><div id="mtgPick"></div></div>':'')
+    +'<div class="fg"><label class="fl">Title</label><input class="fi" id="mtgTitle" value="'+dvEsc(ct.id==null?'Meeting':'Meeting with '+(ct.first||fn(ct)))+'"></div>'
     +'<div class="frow" style="display:flex;gap:10px;"><div class="fg" style="flex:1;"><label class="fl">Date</label><input class="fi" type="date" id="mtgDate" value="'+tmr+'"></div>'
     +'<div class="fg" style="flex:1;"><label class="fl">Time (Utah)</label><input class="fi" type="time" id="mtgTime" value="10:00"></div>'
     +'<div class="fg" style="flex:1;"><label class="fl">Length</label><select class="fsel" id="mtgDur">'+[15,30,45,60,90,120].map(function(d){ return '<option value="'+d+'"'+(d===30?' selected':'')+'>'+d+' min</option>'; }).join('')+'</select></div></div>'
@@ -12542,12 +12567,21 @@ async function mtgOpen(cid){
       +'<label id="mtgRecWrap" class="dv-pick" style="margin-top:6px;border:none;display:'+(MTG_ZOOM?'flex':'none')+';"><input type="checkbox" id="mtgRec" checked><div>Record automatically to the Zoom cloud <span class="dv-muted">(Zoom announces the recording when it starts)</span></div></label></div>'
     +'<div class="fg"><label class="fl">Put it on this Google Calendar</label><select class="fsel" id="mtgAcct">'+(accts.length?accts.map(function(a){ return '<option value="'+a.id+'"'+(a.id===defAcct?' selected':'')+'>'+dvEsc(a.label)+'</option>'; }).join(''):'<option value="">No Google account connected — connect one on the Gmail tab</option>')+'</select></div>'
     +'<div class="fg"><label class="fl">Invite</label>'
-      +'<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(ct.email||'')+'"'+(ct.email?' checked':' disabled')+'><div><b>'+dvEsc(fn(ct))+'</b> <span class="dv-muted">'+dvEsc(ct.email||'no email on file')+'</span></div></label>'
+      +'<div id="mtgClientRow">'+mtgClientRow(ct)+'</div>'
       +team.map(function(m){ return '<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(m.email)+'"'+(String(m.id)===me?' checked':'')+'><div>'+dvEsc(fn(m))+' <span class="dv-muted">'+dvEsc(m.email)+'</span></div></label>'; }).join('')
       +'<input class="fi" id="mtgMore" placeholder="Other emails, separated by commas (optional)" style="margin-top:8px;"></div>'
     +'<div class="fg"><label class="fl">Notes <span style="font-weight:400;text-transform:none;color:var(--text3);">(shown in the calendar invite)</span></label><textarea class="fi" id="mtgNotes" rows="2"></textarea></div>'
-    +'<div class="dv-note">Everyone checked gets a Google Calendar invite. '+dvEsc(ct.first||'The client')+' also gets reminder emails from '+dvEsc(DRIP_SENDER_ALIAS||'your sending address')+' the day before (7:00 am) and about 1 hour before'+(dvLangOf(ct)==='es'?', in Spanish':'')+'.</div>';
+    +'<div class="dv-note">Everyone checked gets a Google Calendar invite. Invited clients (anyone not on the team) also get reminder emails from '+dvEsc(DRIP_SENDER_ALIAS||'your sending address')+' the day before (7:00 am) and about 1 hour before, in Spanish if their contact is set to Spanish.</div>';
   dvModal('Schedule a meeting', b, '<button class="btn btn-g" onclick="dvClose()">Cancel</button><button class="btn btn-p" id="mtgSaveBtn" onclick="mtgSave()">Schedule &amp; send invites</button>');
+  if(ct.id==null && ge('mtgPick')) buildContactPicker(ge('mtgPick'), 'mtgContact', 'Search contact by name, email, phone…', function(c){
+    window._mtg.cid = c ? c.id : null;
+    ge('mtgClientRow').innerHTML = mtgClientRow(c||{});
+    var t=ge('mtgTitle'); if(t && (t.value==='Meeting' || /^Meeting with /.test(t.value))) t.value = c ? 'Meeting with '+(c.first||fn(c)) : 'Meeting';
+  });
+}
+function mtgClientRow(ct){
+  if(!ct || ct.id==null) return '';
+  return '<label class="dv-pick"><input type="checkbox" class="mtgInv" value="'+dvEsc(ct.email||'')+'"'+(ct.email?' checked':' disabled')+'><div><b>'+dvEsc(fn(ct))+'</b> <span class="dv-muted">'+dvEsc(ct.email||'no email on file')+'</span></div></label>';
 }
 function mtgSetProv(p){
   if(p==='zoom' && !MTG_ZOOM){ alert('Zoom isn’t connected yet. Use Google Meet for now, or finish the Zoom setup.'); return; }
@@ -12557,7 +12591,7 @@ function mtgSetProv(p){
   if(ge('mtgRecWrap')) ge('mtgRecWrap').style.display = p==='zoom' ? 'flex' : 'none';
 }
 function mtgSave(){
-  var M=window._mtg, ct=gc(M.cid);
+  var M=window._mtg;
   var acct=ge('mtgAcct').value; if(!acct){ alert('Connect a Google account on the Gmail tab first.'); return; }
   var att=[].slice.call(document.querySelectorAll('.mtgInv:checked')).map(function(x){ return x.value; }).filter(Boolean)
     .concat((ge('mtgMore').value||'').split(/[,;\s]+/).filter(function(e){ return /@/.test(e); }));
@@ -12569,8 +12603,8 @@ function mtgSave(){
   postApi('/api/gcal', body).then(function(r){ return r.json(); }).then(function(res){
     if(!res || !res.ok){ alert('Could not schedule it: '+((res&&res.error)||'unknown error')); btn.disabled=false; btn.textContent='Schedule & send invites'; return; }
     MTG.push(res.meeting); dvClose();
-    dvToast('Scheduled — invites sent'+(res.meeting.join_url?' · link on the contact page':''));
-    try{ vc(M.cid); }catch(e){}
+    dvToast('Scheduled — invites sent');
+    if(curPage==='meetings') renderMeetingsPage(); else if(M.cid!=null){ try{ vc(M.cid); }catch(e){} }
     if(typeof CAL!=='undefined'){ CAL.gcalLastFetch=0; }
   }).catch(function(e){ alert('Could not schedule it: '+e.message); btn.disabled=false; btn.textContent='Schedule & send invites'; });
 }
@@ -12580,14 +12614,14 @@ function mtgCancel(id, cid){
   postApi('/api/gcal',{action:'meeting_cancel', id:id}).then(function(r){ return r.json(); }).then(function(res){
     if(!res||!res.ok){ alert('Could not cancel: '+((res&&res.error)||'unknown error')); return; }
     m.status='cancelled'; dvToast('Meeting cancelled'+((res.problems||[]).length?' (note: '+res.problems.join('; ')+')':''));
-    try{ vc(cid); }catch(e){}
+    if(curPage==='meetings') renderMeetingsPage(); else if(cid!=null){ try{ vc(cid); }catch(e){} }
   }).catch(function(e){ alert('Could not cancel: '+e.message); });
 }
 
 // The app runs inside one closure, so the inline onclick="..." handlers in the drip screens can't
 // see these functions unless they're put on window.
 window.DV = DV;
-Object.assign(window, {ge:ge, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
+Object.assign(window, {ge:ge, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
 // ===================== END DRIP CAMPAIGNS =====================
 
 

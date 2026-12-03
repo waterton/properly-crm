@@ -123,6 +123,7 @@
       <div class="nav-sec">Calendar</div>
       <button class="ni" id="nav-calendar"><svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Calendar</button>
       <div class="nav-sec">Team</div>
+      <button class="ni" id="nav-meetings"><svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><polygon points="22,8 16,12 22,16"/></svg>Meetings</button>
       <button class="ni" id="nav-team"><svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Team</button>
       
       <div class="nav-sec">Marketing</div>
@@ -146,7 +147,7 @@
         <div id="globalSearchResults" style="display:none;position:fixed;top:52px;right:12px;width:min(460px,92vw);max-height:74vh;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 34px rgba(0,0,0,0.45);z-index:1200;padding:6px;"></div>
         <button class="btn btn-p" id="btnAdd" style="display:none;">+ Add</button>
         <button id="themeToggle" title="Theme" style="background:none;border:none;cursor:pointer;font-size:17px;line-height:1;padding:4px 6px;border-radius:6px;">☀️</button>
-        <div style="font-size:11px;color:var(--text3);margin-right:4px;">v23.0</div>
+        <div style="font-size:11px;color:var(--text3);margin-right:4px;">v23.1</div>
         <div class="topbar-user" id="topbarUser" title="Click to sign out" style="cursor:pointer;position:relative;" id="topbarUserBtn">RE</div>
       </div>
     </div>
@@ -930,6 +931,7 @@
         <div id="mlsPagination" style="display:flex;justify-content:center;gap:8px;margin-top:20px;"></div>
       </div>
       <div class="page" id="page-drips"><div id="dripRoot"></div></div>
+      <div class="page" id="page-meetings"><div id="meetingsRoot"></div></div>
       <div class="page" id="page-investments"><div id="invRoot"></div></div>
       <div class="page" id="page-hardmoney"><div id="hmRoot"></div></div>
       <div class="page" id="page-dealsheet"><div id="dsRoot"></div></div>
@@ -1206,6 +1208,6 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="app.js?v=20261203b"></script>
+<script src="app.js?v=20261203c"></script>
 </body>
 </html>
