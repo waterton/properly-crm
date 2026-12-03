@@ -124,7 +124,9 @@ export default async function handler(req, res) {
     if (action === 'list') {
       // List upcoming events for display in CRM
       const now = new Date().toISOString();
-      const resp = await fetch(calBase + '/events?maxResults=50&orderBy=startTime&singleEvents=true&timeMin=' + encodeURIComponent(now), { headers });
+      // timeZone=America/Denver: return times in Utah time, so the HH:MM we read below is local even if
+      // the Google account's own calendar time zone is set to something else (e.g. UTC).
+      const resp = await fetch(calBase + '/events?maxResults=50&orderBy=startTime&singleEvents=true&timeZone=America%2FDenver&timeMin=' + encodeURIComponent(now), { headers });
       const data = await resp.json();
       if (data.error) return res.status(400).json({ error: data.error.message });
       const events = (data.items || []).map(e => ({
