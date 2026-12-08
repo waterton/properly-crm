@@ -14364,6 +14364,7 @@ function openProspect(p, isNew){
     prev.innerHTML='<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;">'
       +'<div style="font-size:18px;font-weight:700;">'+_esc(d.address_full||'(no address)')+'</div>'
       +'<span class="c-badge" style="background:'+cproStatusColor(d.status)+';">'+_esc(cproStatusLabel(d.status))+'</span></div>'
+      +(d.mls?('<div style="font-size:12px;color:var(--text3);margin-top:2px;">MLS # '+_esc(d.mls)+'</div>'):'')
       +(cproSpecLine(d)?('<div style="margin:6px 0;font-weight:600;">'+_esc(cproSpecLine(d))+'</div>'):'')
       +(occ?('<div style="font-size:13px;color:var(--text2);">'+_esc(occ)+'</div>'):'')
       +(d.zoning?('<div style="font-size:12px;color:var(--text3);margin-top:4px;">Zoning: '+_esc(d.zoning)+'</div>'):'')
@@ -14378,6 +14379,7 @@ function openProspect(p, isNew){
     var s=document.createElement('select'); opts.forEach(function(o){ var op=document.createElement('option'); op.value=o[0]; op.textContent=o[1]; if(d[key]===o[0])op.selected=true; s.appendChild(op); }); s.value=d[key]; s.addEventListener('change',function(){ d[key]=s.value; refresh(); }); w.appendChild(s); form.appendChild(w); }
   sec('Status & location');
   pick('status','Status',CPRO_STATUS); pick('deal_type','Lease or sale',CPRO_DEALTYPES);
+  fld('mls','MLS #');
   fld('address_full','Address','text',true);
   (function(){ var w=document.createElement('div'); w.className='c-wide'; var b=document.createElement('button'); b.className='cbtn g'; b.type='button'; b.textContent='📍 Use my location'; b.style.cssText='font-size:12px;padding:5px 12px;'; b.addEventListener('click',function(){ cproGeolocate(b,function(j){ if(j.address) d.address_full=j.address; if(j.city) d.city=j.city; if(j.state) d.state=j.state; if(j.zip) d.zip=j.zip; if(j.lat!=null) d.lat=j.lat; if(j.lon!=null) d.lon=j.lon; openProspect(p,isNew); }); }); w.appendChild(b); form.appendChild(w); })();
   fld('city','City'); fld('state','State'); fld('zip','ZIP');
@@ -14410,6 +14412,7 @@ function cproSheetHTML(c, items){
     var d=p.data||{}, cc=cproCompute(d), lines=[];
     function tr(k,v){ if(v==null||v==='') return; lines.push('<tr><td class="k">'+_esc(k)+'</td><td>'+_esc(v)+'</td></tr>'); }
     tr('Status', cproStatusLabel(d.status));
+    tr('MLS #', d.mls);
     tr('Use / type', d.use_type);
     tr('Zoning', d.zoning);
     tr('Size', cc.sf?(Number(cc.sf).toLocaleString()+' SF'):'');
