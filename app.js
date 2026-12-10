@@ -11556,7 +11556,7 @@ function dvStatusHtml(e, camp){
   var sub='';
   if(e.status==='active') sub='Next: '+dvStepLabel(camp,e.stepIndex)+' · '+dvWhen(e.nextSendAt,true)+(camp&&!camp.live?' (campaign is a Draft)':'');
   else if(e.status==='paused') sub=(e.reason||'Paused')+(e.pausedUntil&&!/until/.test(e.reason||'')?' — until '+dvWhen(e.pausedUntil):'');
-  else if(e.status==='done') sub='Got every step';
+  else if(e.status==='done') sub=e.reason||'Got every step';
   else sub=e.reason||'';
   return '<span class="dv-pill '+s.c+'">'+s.t+'</span>'+(sub?'<div class="dv-muted" style="margin-top:4px;">'+dvEsc(sub)+'</div>':'');
 }
@@ -11693,7 +11693,7 @@ function dvCampHtml(c){
   var people=dvEnrolled(c.id);
   var h='<span class="dv-back" onclick="dvGo(\'list\')">‹ All campaigns</span>'
     +'<div class="card" style="padding:18px;"><div class="dv-row dv-between dv-wrap" style="gap:14px;"><div><div class="dv-row" style="gap:8px;"><div style="font-size:22px;font-weight:700;">'+dvEsc(c.name)+'</div><span class="dv-link" style="font-size:14px;" onclick="dvRenameCamp('+c.id+')">Rename</span></div>'
-    +'<div class="dv-muted" style="margin-top:4px;">Sends from <b style="color:var(--text);">'+dvEsc(sender)+'</b> · '+(r.weekends?'weekdays':'every day')+' at '+dvTimeLbl(r.time)+' Mountain</div></div>'
+    +'<div class="dv-muted" style="margin-top:4px;">Sends from <b style="color:var(--text);">'+dvEsc(sender)+'</b> · '+(r.weekends?'weekdays':'every day')+' at '+dvTimeLbl(r.time)+' Mountain'+(r.endDate?' · <b style="color:var(--text);">stops '+dvWhen(dvMtnMs(r.endDate,'12:00'))+'</b>':'')+'</div></div>'
     +'<div class="dv-row"><div class="dv-seg"><div class="'+(!c.live?'on':'')+'" onclick="dvSetLive('+c.id+',false)">Draft</div><div class="'+(c.live?'on':'')+'" onclick="dvSetLive('+c.id+',true)">Live</div></div></div></div>'
     +'<div class="dv-note" style="margin-top:14px;">'+(c.live?'<b style="color:var(--lead);">Live:</b> enrolled contacts get these on schedule. See exactly what’s going out in the <span class="dv-link" onclick="dvGo(\'outbox\')">Outbox</span>.':'<b>Draft:</b> nothing sends. Add your designs, send yourself a test from each email, then switch to Live.')+'</div></div>'
     +'<div class="dv-tabs"><div class="dv-tab'+(DV.tab==='steps'?' on':'')+'" onclick="DV.tab=\'steps\';renderDrips()">Steps ('+dripSteps(c).length+')</div><div class="dv-tab'+(DV.tab==='people'?' on':'')+'" onclick="DV.tab=\'people\';renderDrips()">Enrolled ('+people.length+')</div><div class="dv-tab'+(DV.tab==='rules'?' on':'')+'" onclick="DV.tab=\'rules\';renderDrips()">Rules</div>'
@@ -11870,9 +11870,38 @@ function dvRenderAdd(){
     var cats=dvCats();
     b+='<select class="fsel" id="dvAddCat" onchange="_dvAdd.cat=this.value;dvRenderAddCount()"><option value="">Choose a category…</option>'+cats.map(function(k){ return '<option value="'+dvEsc(k[0])+'"'+(A.cat===k[0]?' selected':'')+'>'+dvEsc(k[0])+' ('+k[1]+')</option>'; }).join('')+'</select><div id="dvAddCount" class="dv-muted" style="margin-top:8px;"></div>';
   }
-  b+='<div class="dv-note" style="margin-top:14px;">They start with step 1 on the next send ('+dvWhen(dripNextSend(dvToday(),dripSteps(c)[0]?dripSteps(c)[0].wait:0,dripRules(c)),true)+'). Anyone already in this campaign, unsubscribed, or without an email address is skipped.'+(c.live?'':' <b>This campaign is a Draft</b>, so nothing sends until you make it Live.')+'</div>';
+  if(A.perDay==null) A.perDay=0;
+  b+='<div class="fg" style="margin-top:14px;"><label class="fl">Pace</label><div class="dv-seg"><div class="'+(!A.perDay?'on':'')+'" onclick="_dvAdd.perDay=0;dvRenderAdd()">Everyone on the next send</div><div class="'+(A.perDay?'on':'')+'" onclick="_dvAdd.perDay=_dvAdd.perDay||20;dvRenderAdd()">Spread out</div></div>'
+    +(A.perDay?'<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">Start <input class="fi" type="number" min="1" max="200" id="dvPerDay" value="'+A.perDay+'" style="width:80px;" oninput="_dvAdd.perDay=Math.max(1,parseInt(this.value)||1);dvAddPacePreview()"> new people per sending day</div><div id="dvPacePrev" class="dv-muted" style="margin-top:6px;"></div>':'')+'</div>';
+  b+='<div class="dv-note" style="margin-top:14px;">'+(A.perDay?'People start in groups, in A-to-Z order. Each group gets step 1 on its day, then follows the schedule.':'They start with step 1 on the next send ('+dvWhen(dripNextSend(dvToday(),dripSteps(c)[0]?dripSteps(c)[0].wait:0,dripRules(c)),true)+').')+' Anyone already in this campaign, unsubscribed, or without an email address is skipped.'+(dripRules(c).endDate?' Nothing sends on or after <b>'+dvWhen(dvMtnMs(dripRules(c).endDate,'12:00'))+'</b> (the campaign’s end date).':'')+(c.live?'':' <b>This campaign is a Draft</b>, so nothing sends until you make it Live.')+'</div>';
   dvModal('Add contacts to “'+c.name+'”', b, '<span id="dvAddSel" class="dv-muted" style="margin-right:auto;align-self:center;"></span><button class="btn btn-g" onclick="dvClose()">Cancel</button><button class="btn btn-p" onclick="dvDoAdd()">Add to campaign</button>');
   if(A.mode==='pick'){ dvRenderAddList(); var q=ge('dvAddQ'); if(q){ q.focus(); q.setSelectionRange(q.value.length,q.value.length); } } else dvRenderAddCount();
+  dvAddPacePreview();
+}
+// The contacts about to be added, in order (A to Z).
+function dvAddTargets(){
+  var A=window._dvAdd;
+  var ids = A.mode==='pick' ? Object.keys(A.picked) : C.filter(function(ct){ return A.cat && (ct.category||'').trim()===A.cat; }).map(function(ct){ return String(ct.id); });
+  var t = ids.map(function(id){ return gc(isNaN(+id)?id:+id); }).filter(function(ct){ return ct && !dvSkipReason(ct,A.cid); });
+  t.sort(function(a,b){ return fn(a).localeCompare(fn(b)); });
+  return t;
+}
+// Start times for n groups: the first send, then each following sending day (honours skip-weekends).
+function dvGroupStarts(c, n){
+  var r=dripRules(c), st=dripSteps(c), out=[];
+  var d=dripNextSend(dvToday(), st[0]?st[0].wait:0, r);
+  for(var i=0;i<n;i++){ out.push(d); d=dripNextSend(dvDateOf(d), 1, r); }
+  return out;
+}
+function dvAddPacePreview(){
+  var A=window._dvAdd, el=ge('dvPacePrev'); if(!el || !A.perDay) return;
+  var c=dvCamp(A.cid), n=dvAddTargets().length;
+  if(!n){ el.textContent='Pick contacts to see the schedule.'; return; }
+  var groups=Math.ceil(n/A.perDay), starts=dvGroupStarts(c, groups), end=dripRules(c).endDate;
+  var lateGroups = end ? starts.filter(function(d){ return dvDateOf(d)>=end; }).length : 0;
+  var late = lateGroups ? n - (groups-lateGroups)*A.perDay : 0;
+  el.innerHTML=n+' people, '+A.perDay+' a day → '+groups+' sending day'+(groups===1?'':'s')+': first group '+dvWhen(starts[0])+', last group '+dvWhen(starts[groups-1])+'.'
+    +(late>0?' <span style="color:var(--warn);font-weight:600;">'+late+' would start on or after the end date and won’t get anything.</span>':'');
 }
 function dvSkipReason(ct, cid){
   if(!ct.email) return 'no email';
@@ -11892,32 +11921,35 @@ function dvRenderAddList(){
   dvAddSelCount();
 }
 function dvTogglePick(id,on){ if(on) _dvAdd.picked[id]=1; else delete _dvAdd.picked[id]; dvAddSelCount(); }
-function dvAddSelCount(){ var n=Object.keys(_dvAdd.picked).length; var s=ge('dvAddSel'); if(s) s.textContent=n?n+' selected':''; }
+function dvAddSelCount(){ var n=Object.keys(_dvAdd.picked).length; var s=ge('dvAddSel'); if(s) s.textContent=n?n+' selected':''; dvAddPacePreview(); }
 function dvRenderAddCount(){
   var A=window._dvAdd, el=ge('dvAddCount'); if(!el) return;
   if(!A.cat){ el.textContent=''; return; }
   var all=C.filter(function(ct){ return (ct.category||'').trim()===A.cat; }), ok=all.filter(function(ct){ return !dvSkipReason(ct,A.cid); });
   el.innerHTML='<b>'+ok.length+'</b> will be added'+(all.length-ok.length?' · '+(all.length-ok.length)+' skipped (no email, unsubscribed, or already in it)':'');
+  dvAddPacePreview();
 }
 function dvDoAdd(){
   var A=window._dvAdd, c=dvCamp(A.cid), r=dripRules(c), st=dripSteps(c);
   if(!st.length){ alert('This campaign has no steps yet.'); return; }
-  var ids = A.mode==='pick' ? Object.keys(A.picked) : C.filter(function(ct){ return A.cat && (ct.category||'').trim()===A.cat; }).map(function(ct){ return String(ct.id); });
-  var targets = ids.map(function(id){ return gc(isNaN(+id)?id:+id); }).filter(function(ct){ return ct && !dvSkipReason(ct,A.cid); });
+  var targets = dvAddTargets();
   if(!targets.length){ alert(A.mode==='pick'?'Pick at least one contact.':'Nobody in that category can be added.'); return; }
   if(targets.length>25 && !confirm('Add '+targets.length+' contacts to “'+c.name+'”?')) return;
   var first=dripNextSend(dvToday(), st[0].wait, r), me=dvMe(), batch=[], base=Date.now();
+  var per = A.perDay || 0;
+  var starts = per ? dvGroupStarts(c, Math.ceil(targets.length/per)) : null;
   targets.forEach(function(ct,k){
     var old=ENR.find(function(e){ return String(e.campaignId)===String(c.id) && String(e.contactId)===String(ct.id); });
     var e = old || { id: base+k, campaignId:c.id, contactId:ct.id, created_at:nowISO() };
-    e.stepIndex=0; e.status='active'; e.nextSendAt=first; e.pausedUntil=null; e.reason=null; e.addedBy=me; e.fromMemberId=null; e.updated_at=nowISO(); e.created_at=nowISO();
+    e.stepIndex=0; e.status='active'; e.nextSendAt= per ? starts[Math.floor(k/per)] : first; e.pausedUntil=null; e.reason=null; e.addedBy=me; e.fromMemberId=null; e.updated_at=nowISO(); e.created_at=nowISO();
     if(!old) ENR.push(e);
     batch.push(JSON.parse(JSON.stringify(e)));
   });
   try{ pausePoll(60000); }catch(e){}
   dripSave('enrollments', batch);
   dvClose(); DV.tab='people'; renderDrips();
-  dvToast(targets.length+' added — step 1 goes out '+dvWhen(first,true)+(c.live?'':' (once the campaign is Live)'));
+  if(per) dvToast(targets.length+' added — '+per+' a day, '+dvWhen(starts[0])+' through '+dvWhen(starts[starts.length-1])+(c.live?'':' (once the campaign is Live)'));
+  else dvToast(targets.length+' added — step 1 goes out '+dvWhen(first,true)+(c.live?'':' (once the campaign is Live)'));
 }
 
 // ---- rules tab ----
@@ -11933,6 +11965,7 @@ function dvRulesHtml(c){
     +'<div class="dv-set"><div><div class="t">Skip weekends</div><div class="dv-muted">Anything due on Saturday or Sunday goes out Monday instead.</div></div>'+dvSw(r.weekends,'dvSetRule('+id+',\'weekends\',this.checked)')+'</div>'
     +'<div class="dv-set"><div><div class="t">Send time</div><div class="dv-muted">Campaign emails go out at this time, Mountain time (within 15 minutes).</div></div><select class="dv-sel" onchange="dvSetRule('+id+',\'time\',this.value)">'+times.sort().map(function(t){ return '<option value="'+t+'"'+(t===r.time?' selected':'')+'>'+dvTimeLbl(t)+'</option>'; }).join('')+'</select></div>'
     +'<div class="dv-set"><div><div class="t">No more than one campaign email a day</div><div class="dv-muted">If someone is in two campaigns and both are due the same day, the second waits until the next day.</div></div>'+dvSw(r.oneADay,'dvSetRule('+id+',\'oneADay\',this.checked)')+'</div>'
+    +'<div class="dv-set"><div><div class="t">Stop sending on</div><div class="dv-muted">Optional end date. Nothing from this campaign goes out on or after this day; anyone still in it is marked finished that morning.</div></div><div class="dv-row"><input type="date" class="dv-sel" value="'+(r.endDate||'')+'" onchange="dvSetRule('+id+',\'endDate\',this.value||null)">'+(r.endDate?'<span class="dv-link" style="font-size:13px;" onclick="dvSetRule('+id+',\'endDate\',null)">Clear</span>':'')+'</div></div>'
     +'<div class="dv-set" style="border:none;"><div><div class="t">Send from</div><div class="dv-muted">The Gmail account these emails come from. Replies come back to this inbox. It must be connected on the Gmail tab.</div></div><select class="dv-sel" onchange="dvSetRule('+id+',\'fromMemberId\',this.value||null)"><option value="">Default ('+dvEsc(dvSenderLabel(null))+')</option>'+senders.map(function(m){ return '<option value="'+m.id+'"'+(String(r.fromMemberId)===String(m.id)?' selected':'')+'>'+dvEsc(fn(m)+' — '+m.email)+'</option>'; }).join('')+'</select></div>'
     +'</div>';
 }
@@ -12147,7 +12180,8 @@ function dvOutboxItems(){
     if(e.status!=='active' || !e.nextSendAt) return;
     var c=dvCamp(e.campaignId); if(!c || !c.live) return;
     var st=dripSteps(c), r=dripRules(c), at=Date.parse(e.nextSendAt), i=e.stepIndex, first=true, guard=0;
-    while(st[i] && at<=until && guard++<20){
+    var endMs = r.endDate ? dvMtnMs(r.endDate,'00:00') : Infinity;
+    while(st[i] && at<=until && at<endMs && guard++<20){
       items.push({ e:e, c:c, si:i, at:at, kind:st[i].type, current:first });
       var nx=i+1; if(!st[nx]) break;
       at=Date.parse(dripNextSend(dvDateOf(new Date(Math.max(at,Date.now())).toISOString()), st[nx].wait, r, at+1));
@@ -12640,7 +12674,7 @@ function mtgCancel(id, cid){
 // The app runs inside one closure, so the inline onclick="..." handlers in the drip screens can't
 // see these functions unless they're put on window.
 window.DV = DV;
-Object.assign(window, {ge:ge, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
+Object.assign(window, {ge:ge, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPacePreview:dvAddPacePreview, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTargets:dvAddTargets, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvGroupStarts:dvGroupStarts, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgTeamCals:mtgTeamCals, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
 // ===================== END DRIP CAMPAIGNS =====================
 
 

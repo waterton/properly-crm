@@ -787,6 +787,11 @@ async function processDrips(result, health) {
     if (!camp) { await supaPatch('enrollments?id=eq.' + enr.id, { status: 'removed', nextSendAt: null, reason: 'Campaign was deleted' }); continue; }
     if (!camp.live) { R.skipped++; continue; }           // Draft: wait, nothing sends
     const rules = rulesOf(camp);
+    // Campaign end date ("Stop sending on"): nothing goes out on or after it; whoever is left is finished.
+    if (rules.endDate && /^\d{4}-\d{2}-\d{2}$/.test(rules.endDate) && today >= rules.endDate) {
+      await supaPatch('enrollments?id=eq.' + enr.id + '&status=eq.active', { status: 'done', nextSendAt: null, reason: 'Campaign ended ' + fmtShort(Date.parse(rules.endDate + 'T12:00:00Z')), updated_at: nowIso });
+      R.completed++; continue;
+    }
     const step = camp.steps[enr.stepIndex];
     if (!step) { await supaPatch('enrollments?id=eq.' + enr.id, { status: 'done', nextSendAt: null, updated_at: nowIso }); R.completed++; continue; }
     R.checked++;
