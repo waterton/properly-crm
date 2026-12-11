@@ -7,6 +7,8 @@
 //   action=geocode       GET  ?lat&lon          -> reverse-geocode (signed-in user)
 //   action=send-csv      POST { to, subject, filename, csv, html } (signed-in user)
 //   action=rental-sheet  GET  ?secret=CRON_SECRET -> weekly ledger CSV email (cron)
+//   action=listing-sync  POST { listings:[...] } with header Authorization: Bearer LISTINGS_SYNC_SECRET
+//                        -> the website pushes its listings into the CRM (matched by slug)
 //
 // Env: SUPA_URL, SUPA_KEY, SUPA_SERVICE_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, CRON_SECRET.
 
@@ -198,6 +200,50 @@ async function doRentalSheet(req, res) {
   }
 }
 
+
+// ── listing-sync: the palaciosbaker.com website pushes its listings into the CRM ─────────────────
+// POST /api/tools?action=listing-sync   Authorization: Bearer <LISTINGS_SYNC_SECRET>
+// Body: { "listings": [ { "slug": "west-valley-city", "address_full": "...", "price": 420000, ... } ] }
+// Each listing is matched to a CRM listing by slug (created if new). Only the fields sent are changed,
+// so things only the CRM tracks (MLS #, ZIP, client, transaction, notes) are kept unless the site sends
+// them. Send "status":"sold" / "withdrawn" (or "archived":true) when a home comes off the site.
+const SITE_FIELDS = ['status', 'property_type', 'mls_number', 'address_full', 'city', 'state', 'zip', 'county', 'price', 'price_qualifier',
+  'hoa_monthly', 'taxes_annual', 'lot_size', 'year_built', 'parking', 'details', 'headline_en', 'headline_es', 'pitch_en', 'pitch_es',
+  'features', 'highlights', 'hero_image_url', 'gallery_url', 'video_url', 'tour_url', 'open_house', 'mls_url', 'archived'];
+const LIST_STATUS = ['draft', 'coming_soon', 'active', 'under_contract', 'pending', 'sold', 'withdrawn', 'expired'];
+async function doListingSync(req, res) {
+  const secret = process.env.LISTINGS_SYNC_SECRET;
+  const auth = req.headers['authorization'] || '';
+  if (!secret || auth !== 'Bearer ' + secret) return res.status(401).json({ error: 'Unauthorized' });
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+  let body = req.body; if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }
+  const list = Array.isArray(body && body.listings) ? body.listings : [];
+  if (!list.length || list.length > 100) return res.status(400).json({ error: 'Send { listings: [...] } with 1–100 listings.' });
+  const existing = await supaGet('listings?select=id,name,data&limit=1000');
+  const bySlug = {}; (Array.isArray(existing) ? existing : []).forEach(r => { if (r.data && r.data.slug) bySlug[r.data.slug] = r; });
+  const results = [];
+  for (const L of list) {
+    const slug = String((L && L.slug) || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 80);
+    if (!slug) { results.push({ error: 'missing slug' }); continue; }
+    const cur = bySlug[slug];
+    const data = Object.assign({ status: 'active', property_type: 'residential', state: 'UT', details: {}, archived: false }, cur ? cur.data : {});
+    SITE_FIELDS.forEach(k => {
+      if (L[k] === undefined) return;
+      if (k === 'details' && L.details && typeof L.details === 'object') data.details = Object.assign({}, data.details || {}, L.details);
+      else data[k] = L[k];
+    });
+    if (LIST_STATUS.indexOf(data.status) < 0) data.status = 'active';
+    data.slug = slug; data.slug_locked = true;
+    if (!data.gallery_url) data.gallery_url = 'https://palaciosbaker.com/homes/' + slug + '/';
+    data.source_notes = 'Synced from palaciosbaker.com ' + new Date().toISOString().slice(0, 10) + (cur && cur.data && cur.data.source_notes && !/^Synced from|^Imported from/.test(cur.data.source_notes) ? ' · ' + cur.data.source_notes : '');
+    const row = { id: cur ? cur.id : (Date.now() * 1000 + results.length), name: [data.address_full, data.city].filter(Boolean).join(', ') || slug, data: data, updated_at: new Date().toISOString() };
+    if (!cur) row.created_at = new Date().toISOString();
+    const r = await fetch(SUPA_URL + '/rest/v1/listings', { method: 'POST', headers: supaHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }), body: JSON.stringify([row]) });
+    results.push({ slug: slug, id: row.id, action: cur ? 'updated' : 'created', ok: r.ok, error: r.ok ? undefined : (await r.text()).slice(0, 200) });
+  }
+  return res.status(200).json({ ok: results.every(x => x.ok), results: results });
+}
+
 // ── dispatch ─────────────────────────────────────────────────────────────────
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -209,5 +255,6 @@ export default async function handler(req, res) {
   if (action === 'geocode') return doGeocode(req, res);
   if (action === 'send-csv') return doSendCsv(req, res);
   if (action === 'rental-sheet') return doRentalSheet(req, res);
+  if (action === 'listing-sync') return doListingSync(req, res);
   return res.status(404).json({ error: 'Unknown tool action.' });
 }
