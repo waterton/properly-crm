@@ -4115,6 +4115,8 @@ function renderTC(){
   grid.innerHTML = '';
   var list = tcFilter === 'all' ? TX.filter(function(t){ return t.status !== 'closed'; })
     : tcFilter === 'closed' ? TX.filter(function(t){ return t.status === 'closed'; })
+    // New Lead: open transactions whose contact is at the New Lead stage of the pipeline
+    : tcFilter === 'newlead' ? TX.filter(function(t){ var c=gc(t.contactId); return t.status !== 'closed' && c && c.stage === 'New Lead'; })
     : TX.filter(function(t){ return t.type === tcFilter && t.status !== 'closed'; });
 
   if(!list.length){

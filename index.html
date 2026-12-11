@@ -147,7 +147,7 @@
         <div id="globalSearchResults" style="display:none;position:fixed;top:52px;right:12px;width:min(460px,92vw);max-height:74vh;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 34px rgba(0,0,0,0.45);z-index:1200;padding:6px;"></div>
         <button class="btn btn-p" id="btnAdd" style="display:none;">+ Add</button>
         <button id="themeToggle" title="Theme" style="background:none;border:none;cursor:pointer;font-size:17px;line-height:1;padding:4px 6px;border-radius:6px;">☀️</button>
-        <div style="font-size:11px;color:var(--text3);margin-right:4px;">v23.7</div>
+        <div style="font-size:11px;color:var(--text3);margin-right:4px;">v23.8</div>
         <div class="topbar-user" id="topbarUser" title="Click to sign out" style="cursor:pointer;position:relative;" id="topbarUserBtn">RE</div>
       </div>
     </div>
@@ -413,8 +413,9 @@
         <!-- Filter tabs -->
         <div style="display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap;">
           <button class="filter-btn active" data-tc-filter="all">All Active</button>
-          <button class="filter-btn" data-tc-filter="buyer">Buyer Deals</button>
-          <button class="filter-btn" data-tc-filter="seller">Seller Deals</button>
+          <button class="filter-btn" data-tc-filter="newlead">New Lead</button>
+          <button class="filter-btn" data-tc-filter="buyer">Buyer</button>
+          <button class="filter-btn" data-tc-filter="seller">Seller</button>
           <button class="filter-btn" data-tc-filter="closed">Closed</button>
         </div>
         <div class="tc-grid" id="tcGrid"></div>
@@ -1208,6 +1209,6 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="app.js?v=20261211c"></script>
+<script src="app.js?v=20261211d"></script>
 </body>
 </html>
