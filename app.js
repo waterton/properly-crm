@@ -1014,9 +1014,9 @@ function demo(){
     {id:2,first:'Linda',last:'Reyes',type:'seller',phone:'(555) 388-9021',email:'linda.reyes@email.com',property:'4712 Maple Drive',stage:'Under Contract',price:'$625,000',notes:'Motivated seller, relocating for work.',added:new Date(t-14*864e5).toISOString()},
     {id:3,first:'James',last:'Park',type:'lead',phone:'(555) 477-1102',email:'jpark@work.com',property:'Riverside area, 2-3br',stage:'New Lead',price:'$350,000',notes:'Found via Zillow. First-time buyer.',added:new Date(t-2*864e5).toISOString()},
     {id:4,first:'Ava',last:'Mitchell',type:'buyer',phone:'(555) 590-3344',email:'ava.m@icloud.com',property:'22 Birchwood Lane',stage:'Under Contract',price:'$415,000',notes:'Closing soon. Inspection done.',added:new Date(t-20*864e5).toISOString()},
-    {id:5,first:'Carlos',last:'Vega',type:'lead',phone:'(555) 612-8800',email:'carlosvega@gmail.com',property:'Downtown condo $275k',stage:'Contacted',price:'$275,000',notes:'Investor. Cash buyer.',added:new Date(t-864e5).toISOString()},
+    {id:5,first:'Carlos',last:'Vega',type:'lead',phone:'(555) 612-8800',email:'carlosvega@gmail.com',property:'Downtown condo $275k',stage:'Active Listing',price:'$275,000',notes:'Investor. Cash buyer.',added:new Date(t-864e5).toISOString()},
     {id:6,first:'Diane',last:'Foster',type:'seller',phone:'(555) 703-9910',email:'diane.foster@email.com',property:'89 Crestwood Blvd',stage:'New Lead',price:'$549,000',notes:'Inherited property, wants quick sale.',added:new Date(t-3*864e5).toISOString()},
-    {id:7,first:'Ryan',last:'Nguyen',type:'buyer',phone:'(555) 814-2267',email:'ryan.n@gmail.com',property:'4br, top school district',stage:'Contacted',price:'$650,000',notes:'Moving from out of state. Pre-approved $680k.',added:new Date(t-5*864e5).toISOString()},
+    {id:7,first:'Ryan',last:'Nguyen',type:'buyer',phone:'(555) 814-2267',email:'ryan.n@gmail.com',property:'4br, top school district',stage:'Active Listing',price:'$650,000',notes:'Moving from out of state. Pre-approved $680k.',added:new Date(t-5*864e5).toISOString()},
     {id:8,first:'Sofia',last:'Martinez',type:'lead',phone:'(555) 925-3381',email:'sofia.m@icloud.com',property:'Townhouse $200k-$250k',stage:'New Lead',price:'$225,000',notes:'First-time buyer. Needs lender referral.',added:new Date(t-864e5).toISOString()}
   ];
   N=[
@@ -1185,7 +1185,7 @@ function rb(){
   if(!wDL.length){wEl.innerHTML='<div class="empty" style="padding:14px;">No deadlines this week.</div>';}
   else wDL.slice().sort(function(a,b){return new Date(a.date)-new Date(b.date);}).forEach(function(d){var c=gc(d.contactId);var n=du(d.date);var row=mkRow('brow');row.appendChild(mkDot(n<=3?'dot-y':'dot-g'));var info=mkRow('brow-info');info.appendChild(mkDiv('font-size:18px;font-weight:600;',d.type));info.appendChild(mkDiv('font-size:18px;color:var(--text3);',c?fn(c):''));row.appendChild(info);row.appendChild(mkDiv('font-size:18px;color:var(--text2);',fd(d.date)+' ('+n+'d)'));wEl.appendChild(row);});
   var sEl=ge('bSnap');sEl.innerHTML='';
-  ['New Lead','Contacted','Showing','Under Contract'].forEach(function(s){var cnt=C.filter(function(c){return c.stage===s;}).length;var row=mkRow('brow');var info=mkRow('brow-info');info.appendChild(mkDiv('font-size:18px;font-weight:600;',s));row.appendChild(info);row.appendChild(mkDiv('font-family:monospace;font-size:22px;font-weight:700;color:var(--accent);',cnt));sEl.appendChild(row);});
+  ['New Lead','Active Listing','Showing','Under Contract'].forEach(function(s){var cnt=C.filter(function(c){return c.stage===s;}).length;var row=mkRow('brow');var info=mkRow('brow-info');info.appendChild(mkDiv('font-size:18px;font-weight:600;',s));row.appendChild(info);row.appendChild(mkDiv('font-family:monospace;font-size:22px;font-weight:700;color:var(--accent);',cnt));sEl.appendChild(row);});
 }
 
 function rd(){
@@ -1231,7 +1231,7 @@ function rd(){
   if(!pend.length){fuEl.innerHTML='<div class="empty">All caught up!</div>';}
   else pend.forEach(function(f){var c=gc(f.contactId);var row=mkRow('fu-row');row.style.cursor='pointer';row.addEventListener('click',function(){sp('followups');});var chk=mkRow('chk'+(f.done?' done':''));if(f.done)chk.appendChild(ck());(function(id){chk.addEventListener('click',function(e){e.stopPropagation();tfu(id);rd();});})(f.id);var info=mkDiv('flex:1;');info.appendChild(mkDiv('font-size:18px;',f.label));info.appendChild(mkDiv('font-size:18px;color:var(--text3);',(c?fn(c):'')+' - '+fd(f.date)));row.appendChild(chk);row.appendChild(info);row.appendChild(mkBadge(f.pri));fuEl.appendChild(row);});
   var pipEl=ge('dPipeline');pipEl.innerHTML='';
-  ['New Lead','Contacted','Showing','Under Contract'].forEach(function(s){var cnt=C.filter(function(c){return c.stage===s;}).length;var row=mkRow('li');row.appendChild(mkDiv('flex:1;font-size:18px;font-weight:600;',s));row.appendChild(mkDiv('font-family:monospace;font-size:22px;font-weight:700;color:var(--accent);',cnt));pipEl.appendChild(row);});
+  ['New Lead','Active Listing','Showing','Under Contract'].forEach(function(s){var cnt=C.filter(function(c){return c.stage===s;}).length;var row=mkRow('li');row.appendChild(mkDiv('flex:1;font-size:18px;font-weight:600;',s));row.appendChild(mkDiv('font-family:monospace;font-size:22px;font-weight:700;color:var(--accent);',cnt));pipEl.appendChild(row);});
   ge('nbFollowups').textContent=F.filter(function(f){return !f.done;}).length;
   ge('nbPipeline').textContent=C.filter(function(c){return c.stage && c.stage!=='Closed';}).length;
 }
@@ -1246,8 +1246,8 @@ function closedRecently(c){
 }
 function rp(){
   var board=ge('pBoard');board.innerHTML='';
-  var stages=['New Lead','Contacted','Showing','Under Contract','Closed'];
-  var stageColors={'New Lead':'var(--lead)','Contacted':'var(--buyer)','Showing':'var(--accent)','Under Contract':'var(--seller)','Closed':'var(--text3)'};
+  var stages=['New Lead','Active Listing','Showing','Under Contract','Closed'];
+  var stageColors={'New Lead':'var(--lead)','Active Listing':'var(--buyer)','Showing':'var(--accent)','Under Contract':'var(--seller)','Closed':'var(--text3)'};
   stages.forEach(function(s){
     var sc=C.filter(function(c){
       if(c.stage===s && (s!=='Closed' || closedRecently(c))) return true;
@@ -1529,7 +1529,7 @@ function showMergeStep2(merged){
   var iFirst=document.createElement('input'); iFirst.className='fi'; iFirst.id='mrg_first'; iFirst.value=merged.first||'';
   var iLast=document.createElement('input'); iLast.className='fi'; iLast.id='mrg_last'; iLast.value=merged.last||'';
   var iStage=document.createElement('select'); iStage.className='fsel'; iStage.id='mrg_stage';
-  [['','-- No stage --'],['New Lead','New Lead'],['Contacted','Contacted'],['Showing','Showing'],
+  [['','-- No stage --'],['New Lead','New Lead'],['Active Listing','Active Listing'],['Showing','Showing'],
    ['Under Contract','Under Contract'],['Closed','Closed']].forEach(function(o){
     var opt=document.createElement('option'); opt.value=o[0]; opt.textContent=o[1]; iStage.appendChild(opt);
   });
@@ -1835,7 +1835,7 @@ function mkContactRow(typeLabel, value, label, actions){
 }
 function vc(id){
   curDet=id;var c=gc(id);if(!c)return;
-  var stgs=['New Lead','Contacted','Showing','Under Contract','Closed'];
+  var stgs=['New Lead','Active Listing','Showing','Under Contract','Closed'];
   var hdr=ge('detHdr');hdr.innerHTML='';
   var av=mkDiv('det-av av-'+ctype1(c),ini(c));av.className='det-av av-'+ctype1(c);
   var nd=mkDiv('');nd.appendChild(mkDiv('det-name',fn(c)));nd.children[0].className='det-name';
@@ -3215,7 +3215,8 @@ function normalizeType(t){
 function normalizeStage(s){
   s = (s||'').trim();
   if(!s) return '';
-  var stages = ['New Lead','Contacted','Showing','Under Contract','Closed'];
+  var stages = ['New Lead','Active Listing','Showing','Under Contract','Closed'];
+  if(s.toLowerCase()==='contacted') return 'Active Listing';   // old name for this stage (renamed Dec 2026)
   for(var i = 0; i < stages.length; i++){
     if(stages[i].toLowerCase() === s.toLowerCase()) return stages[i];
   }

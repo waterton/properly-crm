@@ -177,7 +177,7 @@ module.exports = async function (req, res) {
     }).sort((a, b) => new Date(a.date) - new Date(b.date));
 
     // Pipeline snapshot
-    const STAGES = ['New Lead', 'Contacted', 'Showing', 'Under Contract'];
+    const STAGES = ['New Lead', 'Active Listing', 'Showing', 'Under Contract'];
     const pipeline = STAGES.map(s => ({
       stage: s,
       count: contacts.filter(c => c.stage === s).length,
