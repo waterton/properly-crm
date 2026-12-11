@@ -1192,7 +1192,8 @@ function rd(){
   // "Active" = not closed. A buyer/seller whose deal closed (stage Closed) drops off these counts.
   ge('sBuyers').textContent=C.filter(function(c){return ctypes(c).indexOf('buyer')>=0 && c.stage!=='Closed';}).length;
   ge('sSellers').textContent=C.filter(function(c){return ctypes(c).indexOf('seller')>=0 && c.stage!=='Closed';}).length;
-  ge('sLeads').textContent=C.filter(function(c){var t=ctypes(c);return t.indexOf('prospect')>=0||t.indexOf('lead')>=0;}).length;
+  // Active Leads = contacts at the New Lead stage of the pipeline (each also has an open transaction).
+  ge('sLeads').textContent=C.filter(function(c){return c.stage==='New Lead';}).length;
   ge('sClosing').textContent=TX.filter(function(t){return t.status!=='closed';}).length;
   var rEl=ge('dRecent');rEl.innerHTML='';
   var rec=A.slice(0,8);
@@ -1718,7 +1719,8 @@ function rc(){
   // "buyer-active" / "seller-active" come from the dashboard tiles: same type filter, closed contacts left out.
   var activeOnly = /-active$/.test(curFilter);
   var filter = curFilter==='all' ? null : curFilter.replace(/-active$/,'');
-  var list = filter
+  var list = filter==='newlead' ? C.filter(function(c){ return c.stage==='New Lead'; })   // from the Active Leads tile
+    : filter
     ? C.filter(function(c){
         var ts = ctypes(c).map(function(t){ return t==='lead'?'prospect':t; });
         return ts.indexOf(filter) >= 0 && !(activeOnly && c.stage==='Closed');
@@ -11152,7 +11154,7 @@ function dashToContacts(f){
   });
   sp('contacts');
 }
-[['sBuyers','buyer'],['sSellers','seller'],['sLeads','prospect']].forEach(function(pair){
+[['sBuyers','buyer'],['sSellers','seller'],['sLeads','newlead']].forEach(function(pair){
   var el=ge(pair[0]); if(!el||!el.parentNode) return;
   var tile=el.parentNode; tile.style.cursor='pointer';
   (function(f){ tile.addEventListener('click',function(){dashToContacts(f);}); })(pair[1]);
