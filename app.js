@@ -1902,7 +1902,7 @@ function vc(id){
       var ct=gc(cid);if(!ct)return;
       // clicking active stage clears it
       var newStage = ct.stage===stage ? '' : stage;
-      ct.stage=newStage; updateContact(ct);
+      ct.stage=newStage; updateContact(ct); ensurePipelineTx(ct);
       
       vc(cid); rd(); if(curPage==='pipeline')rp();
     });})(id,s);
@@ -2052,7 +2052,29 @@ function vc(id){
 function mksec(title){var s=mkRow('det-sec');var t=mkDiv('det-sec-title',title);t.className='det-sec-title';s.appendChild(t);return s;}
 function mkfld(lbl,val,href,style){var r=mkRow('det-field');var l=mkDiv('det-flbl',lbl);l.className='det-flbl';var v=mkDiv('det-fval','');v.className='det-fval';if(style)v.style.cssText=style;if(href){var a=document.createElement('a');a.href=href;a.textContent=val;v.appendChild(a);}else v.textContent=val;r.appendChild(l);r.appendChild(v);return r;}
 function cd(){ge('detOv').classList.remove('open');curDet=null;}
-function ss(id,stage){var c=gc(id);if(!c)return;c.stage=stage;if(stage==='Closed')c.closedAt=new Date().toISOString();updateContact(c);logActivity(id,'Pipeline update');rd();if(curPage==='pipeline')rp();if(curPage==='contacts')rc();}
+
+// Pipeline ↔ Transactions: anyone in the pipeline (any stage except Closed) should have an open
+// transaction. When a contact is put in the pipeline and has none, create one automatically —
+// buyer or seller from the contact's type, address/price/MLS from a linked listing (or the contact's
+// property). Fill in the rest on the Transactions page.
+function ensurePipelineTx(c){
+  try{
+    if(!c || !c.stage || c.stage==='Closed') return null;
+    var open=TX.find(function(t){ return String(t.contactId)===String(c.id) && t.status!=='closed'; });
+    if(open) return null;
+    var ts=ctypes(c), type = ts.indexOf('seller')>=0 ? 'seller' : 'buyer';
+    var lst=(typeof LISTINGS!=='undefined'?LISTINGS:[]).find(function(l){ return String(l.contact_id)===String(c.id) && l.data && !l.data.archived && ['sold','withdrawn','expired'].indexOf(l.data.status)<0; });
+    var ld=lst?lst.data:{};
+    var tx={ id:Date.now()+Math.floor(Math.random()*1000), contactId:c.id, type:type, status:'active', steps:{},
+      // a buyer's own address isn't the property they're buying, so only sellers fall back to it
+      address: ld.address_full || (type==='seller' ? (c.property||'') : ''), price: ld.price ? String(ld.price) : (c.price||''), mlsNum: ld.mls_number||'',
+      notes:'Opened automatically when '+fn(c)+' was put in the pipeline ('+c.stage+').' };
+    TX.push(tx); saveTX(tx);
+    if(lst && !ld.transaction_id){ ld.transaction_id=tx.id; saveListing(lst); }
+    return tx;
+  }catch(e){ console.log('ensurePipelineTx', e); return null; }
+}
+function ss(id,stage){var c=gc(id);if(!c)return;c.stage=stage;if(stage==='Closed')c.closedAt=new Date().toISOString();updateContact(c);ensurePipelineTx(c);logActivity(id,'Pipeline update');rd();if(curPage==='pipeline')rp();if(curPage==='contacts')rc();}
 function delc(id, silent){
   // Silent path (used by merge): immediate, no dialog. Unchanged behavior.
   if(silent){
@@ -2893,7 +2915,7 @@ function svc(){
     c.stage=ge('fStage').value;
     c.price=ge('fPrice').value; c.notes=ge('fNotes').value;
     c.closeDate=ge('fCloseDate').value||'';
-    updateContact(c);logActivity(c.id,'Updated contact');
+    updateContact(c);logActivity(c.id,'Updated contact');ensurePipelineTx(c);
     ge('btnSaveContact') && ge('btnSaveContact').setAttribute('data-edit-id','');
     ge('addModalTitle') && (ge('addModalTitle').textContent = 'Add Contact');
     cm('addModal');
@@ -2912,7 +2934,7 @@ function svc(){
       price:ge('fPrice').value,notes:ge('fNotes').value,
       closeDate:ge('fCloseDate').value||'',
       added:new Date().toISOString()};
-    C.push(nc); saveContact(nc); logActivity(nc.id,'Added contact');
+    C.push(nc); saveContact(nc); logActivity(nc.id,'Added contact'); ensurePipelineTx(nc);
   }
   cm('addModal');
   ['fFirst','fLast','fWhatsapp','fPrice','fNotes','fCloseDate'].forEach(function(x){ge(x).value='';});
