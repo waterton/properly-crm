@@ -107,7 +107,7 @@ function sv(){
 // Supabase sync functions
 // Known columns per table — strips unknown fields before sending to Supabase
 var DB_COLS = {
-  contacts: ['id','first','last','type','phone','email','property','stage','price','notes','added','closeDate','assignedTo','emails','phones','addresses','whatsapp','closedAt','lang','category','master_id'],
+  contacts: ['id','first','last','type','phone','email','property','stage','price','notes','added','closeDate','assignedTo','emails','phones','addresses','whatsapp','closedAt','lang','category','master_id','household'],
   notes: ['id','contactId','transactionId','text','date','category','textEs'],
   followups: ['id','contactId','transactionId','label','date','pri','done','assignedTo','notes','doneBy'],
   deadlines: ['id','contactId','transactionId','type','date','assignedTo','time','stepKey','owner'],
@@ -1725,7 +1725,7 @@ function rc(){
       })
     : C.slice();
   var q=ge('searchBox').value.toLowerCase();
-  if(q) list=list.filter(function(c){return fn(c).toLowerCase().indexOf(q)>=0||(c.email||'').toLowerCase().indexOf(q)>=0||(c.phone||'').indexOf(q)>=0;});
+  if(q) list=list.filter(function(c){return hhList(c).some(function(p){ return hhName(p).toLowerCase().indexOf(q)>=0; })||fn(c).toLowerCase().indexOf(q)>=0||(c.email||'').toLowerCase().indexOf(q)>=0||(c.phone||'').indexOf(q)>=0;});
   // sort
   list.sort(function(a,b){
     var ka = curSort==='first'
@@ -1857,6 +1857,7 @@ function vc(id){
   getCMethods(c.emails, c.email, true).forEach(function(e){ isec.appendChild(mkContactRow('Email', e.value, e.label, [{txt:'Email',href:'mailto:'+e.value}])); });
   getCMethods(c.addresses, c.property, false).forEach(function(a){ isec.appendChild(mkContactRow('Address', a.value, a.label, [])); });
   if(c.whatsapp){ isec.appendChild(mkContactRow('WhatsApp', c.whatsapp, '', [{txt:'WhatsApp',href:waLink(c.whatsapp)}])); }
+  hhList(c).forEach(function(p){ var acts=[]; if(p.phone){ acts.push({txt:'Call',href:'tel:'+p.phone}); acts.push({txt:'Text',href:'sms:'+p.phone}); } if(p.email) acts.push({txt:'Email',href:'mailto:'+p.email}); isec.appendChild(mkContactRow(p.relation||'Household', hhName(p)+(p.phone?' · '+p.phone:'')+(p.email?' · '+p.email:''), '', acts)); });
   if(c.category)isec.appendChild(mkfld('Category',c.category,null,'color:var(--accent);'));
   if(c.price)isec.appendChild(mkfld('Price',c.price,null,'color:var(--accent);font-family:monospace;'));
   if(c.notes)isec.appendChild(mkfld('Notes',c.notes,null,''));
@@ -2870,6 +2871,36 @@ function mvCollect(containerId){
   }
   return out;
 }
+
+// ---- Household & co-buyers: extra people on a contact (spouse, partner, child, co-borrower…) ----
+// Stored on the contact as household: [{first, last, relation, phone, email}].
+var HH_RELATIONS=['Spouse','Partner','Child','Parent','Co-borrower','Co-owner','Other'];
+function hhList(c){ var h=c&&c.household; if(typeof h==='string'){ try{ h=JSON.parse(h); }catch(e){ h=[]; } } return Array.isArray(h)?h:[]; }
+function hhName(p){ return ((p.first||'')+' '+(p.last||'')).trim(); }
+function hhAddRow(p){
+  var wrap=ge('fHousehold'); if(!wrap) return;
+  p=p||{ relation:'Spouse', last:(ge('fLast')&&ge('fLast').value)||'' };
+  var row=document.createElement('div'); row.className='hh-row';
+  row.style.cssText='display:grid;grid-template-columns:1fr 1fr 130px auto;gap:6px;margin-bottom:6px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);';
+  function inp(cls,ph,val,type){ var i=document.createElement('input'); i.className='fi '+cls; i.placeholder=ph; i.value=val||''; if(type) i.type=type; i.style.fontSize='15px'; return i; }
+  var f=inp('hh-first','First name',p.first), l=inp('hh-last','Last name',p.last);
+  var r=document.createElement('select'); r.className='fsel hh-rel'; r.style.fontSize='15px';
+  HH_RELATIONS.forEach(function(x){ var o=document.createElement('option'); o.textContent=x; if(x===p.relation) o.selected=true; r.appendChild(o); });
+  var x=document.createElement('button'); x.type='button'; x.className='btn btn-g'; x.textContent='✕'; x.title='Remove'; x.style.cssText='padding:4px 10px;';
+  x.addEventListener('click',function(){ row.remove(); });
+  var ph=inp('hh-phone','Phone',p.phone,'tel'), em=inp('hh-email','Email',p.email,'email');
+  ph.style.gridColumn='1'; em.style.gridColumn='2 / span 2';
+  row.appendChild(f); row.appendChild(l); row.appendChild(r); row.appendChild(x); row.appendChild(ph); row.appendChild(em);
+  wrap.appendChild(row);
+}
+function hhRender(list){ var wrap=ge('fHousehold'); if(!wrap) return; wrap.innerHTML=''; (list||[]).forEach(function(p){ hhAddRow(p); }); }
+function hhCollect(){
+  return [].slice.call(document.querySelectorAll('#fHousehold .hh-row')).map(function(r){
+    var g=function(c){ var el=r.querySelector('.'+c); return el?String(el.value||'').trim():''; };
+    return { first:g('hh-first'), last:g('hh-last'), relation:g('hh-rel')||'Other', phone:g('hh-phone'), email:g('hh-email') };
+  }).filter(function(p){ return p.first||p.last||p.phone||p.email; });
+}
+(function(){ var b=ge('fHouseholdAdd'); if(b) b.addEventListener('click',function(){ hhAddRow(); }); })();
 function openEditContact(id){
   var c = gc(id);
   if(!c) return;
@@ -2881,6 +2912,7 @@ function openEditContact(id){
   mvRender('fPhones', c.phones, c.phone);
   mvRender('fEmails', c.emails, c.email);
   mvRender('fAddresses', c.addresses, c.property);
+  hhRender(hhList(c));
   ge('fWhatsapp').value = c.whatsapp||'';
   ge('fStage').value = c.stage||'';
   ge('fPrice').value = c.price||'';
@@ -2912,6 +2944,7 @@ function svc(){
     c.phones=mvCollect('fPhones'); c.emails=mvCollect('fEmails'); c.addresses=mvCollect('fAddresses');
     c.phone=(c.phones[0]&&c.phones[0].value)||''; c.email=(c.emails[0]&&c.emails[0].value)||''; c.property=(c.addresses[0]&&c.addresses[0].value)||'';
     c.whatsapp=ge('fWhatsapp').value;
+    c.household=hhCollect();
     c.stage=ge('fStage').value;
     c.price=ge('fPrice').value; c.notes=ge('fNotes').value;
     c.closeDate=ge('fCloseDate').value||'';
@@ -2920,7 +2953,7 @@ function svc(){
     ge('addModalTitle') && (ge('addModalTitle').textContent = 'Add Contact');
     cm('addModal');
     ['fFirst','fLast','fWhatsapp','fPrice','fNotes','fCloseDate'].forEach(function(x){ge(x).value='';});
-    mvRender('fPhones',[]); mvRender('fEmails',[]); mvRender('fAddresses',[]);
+    mvRender('fPhones',[]); mvRender('fEmails',[]); mvRender('fAddresses',[]); hhRender([]);
     clearFTypeValues(); ge('fStage').value='';
     rd(); if(curPage==='contacts')rc(); if(curPage==='pipeline')rp();
     return;
@@ -2928,7 +2961,7 @@ function svc(){
     var _ftypes=getFTypeValues();
     var _ph=mvCollect('fPhones'), _em=mvCollect('fEmails'), _ad=mvCollect('fAddresses');
     var nc={id:Date.now(),first:first,last:last,types:_ftypes,type:_ftypes.join('|'),
-      phones:_ph,emails:_em,addresses:_ad,whatsapp:ge('fWhatsapp').value,
+      phones:_ph,emails:_em,addresses:_ad,household:hhCollect(),whatsapp:ge('fWhatsapp').value,
       phone:(_ph[0]&&_ph[0].value)||'',email:(_em[0]&&_em[0].value)||'',
       property:(_ad[0]&&_ad[0].value)||'',stage:ge('fStage').value,
       price:ge('fPrice').value,notes:ge('fNotes').value,
@@ -2938,7 +2971,7 @@ function svc(){
   }
   cm('addModal');
   ['fFirst','fLast','fWhatsapp','fPrice','fNotes','fCloseDate'].forEach(function(x){ge(x).value='';});
-  mvRender('fPhones',[]); mvRender('fEmails',[]); mvRender('fAddresses',[]);
+  mvRender('fPhones',[]); mvRender('fEmails',[]); mvRender('fAddresses',[]); hhRender([]);
   clearFTypeValues(); ge('fStage').value='';
   rd(); if(curPage==='contacts')rc(); if(curPage==='pipeline')rp();
 }
@@ -6494,6 +6527,7 @@ function buildContactPicker(containerEl, hiddenId, placeholder, onPick){
  
   function haystack(c){
     var parts = [fn(c)];
+    hhList(c).forEach(function(p){ parts.push(hhName(p)); if(p.email) parts.push(p.email); if(p.phone) parts.push(p.phone); });
     (c.emails || []).forEach(function(e){ parts.push(e && e.value ? e.value : e); });
     if(c.email) parts.push(c.email);
     (c.phones || []).forEach(function(p){ parts.push(p && p.value ? p.value : p); });
@@ -11136,6 +11170,7 @@ ge('btnContactAdd').addEventListener('click',function(){
   ge('btnSaveContact') && ge('btnSaveContact').setAttribute('data-edit-id','');
   ge('addModalTitle') && (ge('addModalTitle').textContent='Add Contact');
   ['fFirst','fLast','fWhatsapp','fPrice','fNotes','fCloseDate'].forEach(function(x){ge(x).value='';});
+  hhRender([]);
   clearFTypeValues(); ge('fStage').value='';
   mvRender('fPhones',[]); mvRender('fEmails',[]); mvRender('fAddresses',[]);
   om('addModal');
