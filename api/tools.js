@@ -236,7 +236,7 @@ async function doListingSync(req, res) {
     data.slug = slug; data.slug_locked = true;
     if (!data.gallery_url) data.gallery_url = 'https://palaciosbaker.com/homes/' + slug + '/';
     data.source_notes = 'Synced from palaciosbaker.com ' + new Date().toISOString().slice(0, 10) + (cur && cur.data && cur.data.source_notes && !/^Synced from|^Imported from/.test(cur.data.source_notes) ? ' · ' + cur.data.source_notes : '');
-    const row = { id: cur ? cur.id : (Date.now() * 1000 + results.length), name: [data.address_full, data.city].filter(Boolean).join(', ') || slug, data: data, updated_at: new Date().toISOString() };
+    const row = { id: cur ? cur.id : (Date.now() * 1000 + results.length), name: (data.address_full && data.city && String(data.address_full).toLowerCase().indexOf(String(data.city).toLowerCase()) >= 0 ? data.address_full : [data.address_full, data.city].filter(Boolean).join(', ')) || slug, data: data, updated_at: new Date().toISOString() };
     if (!cur) row.created_at = new Date().toISOString();
     const r = await fetch(SUPA_URL + '/rest/v1/listings', { method: 'POST', headers: supaHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }), body: JSON.stringify([row]) });
     results.push({ slug: slug, id: row.id, action: cur ? 'updated' : 'created', ok: r.ok, error: r.ok ? undefined : (await r.text()).slice(0, 200) });
