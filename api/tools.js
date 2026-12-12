@@ -136,6 +136,17 @@ function money(n) { n = parseFloat(n) || 0; return n.toFixed(2); }
 function dirFor(cat, dir) { return dir || (INCOME_CATS.indexOf(cat) >= 0 ? 'income' : 'expense'); }
 async function doRentalSheet(req, res) {
   if (!authorizedCron(req)) return res.status(401).json({ error: 'Unauthorized' });
+  // Once a day at most. If the scheduler calls this more than once (e.g. a cron-job.org job set to
+  // repeat every 15 minutes), only the first call sends; the rest just report "already sent".
+  // Add &force=1 to send again on purpose.
+  const todayMtn = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
+  const force = req.query && (req.query.force === '1' || req.query.force === 'true');
+  if (!force) {
+    const last = await supaGet('settings?key=eq.rental_sheet_last&select=value');
+    if (Array.isArray(last) && last[0] && last[0].value && last[0].value.date === todayMtn) {
+      return res.status(200).json({ ok: true, skipped: 'already sent today', date: todayMtn });
+    }
+  }
   try {
     const [props, units, hoas, ledger, tokens] = await Promise.all([
       supaGet('inv_properties?select=*'),
@@ -188,12 +199,23 @@ async function doRentalSheet(req, res) {
       + '</div>';
 
     if (!Array.isArray(tokens) || !tokens.length) return res.status(200).json({ ok: false, error: 'no gmail sender connected' });
-    const at = await getAccessToken(tokens[0]);
+    // Always send from the CRM's default sending account (not whichever Gmail token happens to come
+    // back first — that's why copies arrived from different addresses).
+    let senderRec = tokens[0];
+    try {
+      const ds = await supaGet('settings?key=eq.default_drip_sender&select=value');
+      const mid = Array.isArray(ds) && ds[0] && ds[0].value && ds[0].value.memberId;
+      const hit = mid && tokens.find(t => String(t.member_id) === String(mid));
+      if (hit) senderRec = hit;
+    } catch (e) {}
+    const at = await getAccessToken(senderRec);
     if (at.error) return res.status(200).json({ ok: false, error: at.error });
     const filename = 'rental-ledger-' + now.toISOString().slice(0, 10) + '.csv';
     const subject = 'Rental Portfolio Ledger — ' + dateLabel;
     const sent = await sendCsvAttachment(at.accessToken, RECIPIENTS, subject, html, filename, csv);
     if (sent.error) return res.status(200).json({ ok: false, error: sent.error });
+    await fetch(SUPA_URL + '/rest/v1/settings', { method: 'POST', headers: supaHeaders({ Prefer: 'resolution=merge-duplicates' }),
+      body: JSON.stringify([{ key: 'rental_sheet_last', value: { date: todayMtn, at: new Date().toISOString() } }]) }).catch(() => {});
     return res.status(200).json({ ok: true, entries: (ledger || []).length, sent_to: RECIPIENTS });
   } catch (err) {
     return res.status(500).json({ error: err.message });
