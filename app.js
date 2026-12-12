@@ -1188,13 +1188,23 @@ function rb(){
   ['New Lead','Active Listing','Showing','Under Contract'].forEach(function(s){var cnt=C.filter(function(c){return c.stage===s;}).length;var row=mkRow('brow');var info=mkRow('brow-info');info.appendChild(mkDiv('font-size:18px;font-weight:600;',s));row.appendChild(info);row.appendChild(mkDiv('font-family:monospace;font-size:22px;font-weight:700;color:var(--accent);',cnt));sEl.appendChild(row);});
 }
 
+// Closing Soon = an open deal whose contact is Under Contract (accepted offer) and whose
+// closing date is today or within the next 30 days.
+function txClosingSoon(t){
+  if(!t || t.status==='closed') return false;
+  var c=gc(t.contactId); if(!c || c.stage!=='Under Contract') return false;
+  var d=String(t.closingDate||c.closeDate||'').slice(0,10); if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  var today=new Date(); today.setHours(0,0,0,0);
+  var cd=new Date(d+'T00:00:00'); var days=Math.round((cd-today)/864e5);
+  return days>=0 && days<=30;
+}
 function rd(){
   // "Active" = not closed. A buyer/seller whose deal closed (stage Closed) drops off these counts.
   ge('sBuyers').textContent=C.filter(function(c){return ctypes(c).indexOf('buyer')>=0 && c.stage!=='Closed';}).length;
   ge('sSellers').textContent=C.filter(function(c){return ctypes(c).indexOf('seller')>=0 && c.stage!=='Closed';}).length;
   // Active Leads = contacts at the New Lead stage of the pipeline (each also has an open transaction).
   ge('sLeads').textContent=C.filter(function(c){return c.stage==='New Lead';}).length;
-  ge('sClosing').textContent=TX.filter(function(t){return t.status!=='closed';}).length;
+  ge('sClosing').textContent=TX.filter(txClosingSoon).length;
   var rEl=ge('dRecent');rEl.innerHTML='';
   var rec=A.slice(0,8);
   if(!rec.length){rEl.innerHTML='<div class="empty">No activity yet</div>';}
@@ -4152,6 +4162,7 @@ function renderTC(){
     : tcFilter === 'closed' ? TX.filter(function(t){ return t.status === 'closed'; })
     // New Lead: open transactions whose contact is at the New Lead stage of the pipeline
     : tcFilter === 'newlead' ? TX.filter(function(t){ var c=gc(t.contactId); return t.status !== 'closed' && c && c.stage === 'New Lead'; })
+    : tcFilter === 'closing' ? TX.filter(txClosingSoon)
     : TX.filter(function(t){ return t.type === tcFilter && t.status !== 'closed'; });
 
   if(!list.length){
@@ -11162,7 +11173,11 @@ function dashToContacts(f){
 (function(){
   var cl=ge('sClosing'); if(!cl||!cl.parentNode) return;
   cl.parentNode.style.cursor='pointer';
-  cl.parentNode.addEventListener('click',function(){sp('tc');});
+  cl.parentNode.addEventListener('click',function(){
+    sp('tc'); tcFilter='closing';
+    document.querySelectorAll('[data-tc-filter]').forEach(function(x){ x.classList.toggle('active', x.getAttribute('data-tc-filter')==='closing'); });
+    renderTC();
+  });
 })();
 ge('hamburger').addEventListener('click',tsb);
 ge('sbOv').addEventListener('click',csb);
