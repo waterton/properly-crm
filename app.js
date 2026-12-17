@@ -654,6 +654,45 @@ function fetchAllRows(base, path, headers){
   return nextPage(0);
 }
 
+// ---- Load-on-demand tables -------------------------------------------------
+// These big, page-specific tables are NOT downloaded at startup. Each one is
+// fetched the first time its page is opened (and kept fresh on later full
+// reloads only after that), which keeps database egress per refresh small.
+var LAZY = {
+  commercial_prospects: { q:'commercial_prospects?order=updated_at.desc', set:function(r){ CPROS=r; } },
+  nc_communities:       { q:'nc_communities?order=updated_at.desc',       set:function(r){ NC=r; } },
+  drip_messages:        { q:'drip_messages?order=updated_at.desc',        set:function(r){ DMSG=r; } },
+  deal_sheets:          { q:'deal_sheets?order=updated_at.desc',          set:function(r){ DSHEET=r; } },
+  loi_letters:          { q:'loi_letters?order=updated_at.desc',          set:function(r){ LOIS=r; } }
+};
+var LAZY_PAGES = { commercial:['commercial_prospects'], newconstruction:['nc_communities'], drips:['drip_messages'], dealsheet:['deal_sheets'], loi:['loi_letters'] };
+var _lazyP = {};
+function lazyQ(t, light, base, headers){
+  var L=LAZY[t];
+  if(light || !L.loaded) return Promise.resolve(null);   // not opened yet this session → skip
+  return fetchAllRows(base, L.q, headers).catch(function(){ return null; });
+}
+function lazyReady(names){ return (names||[]).every(function(n){ return LAZY[n].loaded || LAZY[n].failed; }); }
+function ensureLazy(names){
+  if(!supaReady) return Promise.resolve();
+  return Promise.all((names||[]).map(function(n){
+    var L=LAZY[n]; if(L.loaded) return null;
+    if(_lazyP[n]) return _lazyP[n];
+    _lazyP[n] = (async function(){
+      try{
+        var headers = await getAuthHeaders();
+        var r = await fetchAllRows(SUPA_URL + '/rest/v1/', L.q, headers);
+        if(Array.isArray(r)){ L.set(r); L.loaded=true; L.failed=false; } else L.failed=true;
+      }catch(e){ L.failed=true; }
+      _lazyP[n]=null;
+    })();
+    return _lazyP[n];
+  }));
+}
+function lazyThenShow(id){
+  var need=LAZY_PAGES[id];
+  ensureLazy(need).then(function(){ if(curPage===id && lazyReady(need)) sp(id, true); });
+}
 async function loadFromDB(light){
   if(!supaReady) return false;
   try{
@@ -693,13 +732,13 @@ async function loadFromDB(light){
       heavy(light ? null : fetchAllRows(base, 'inv_loan_payments?order=id.asc', headers).catch(function(){return []; })),
       heavy(light ? null : fetchAllRows(base, 'inv_payees?order=id.asc', headers).catch(function(){return []; })),
       heavy(light ? null : fetchAllRows(base, 'inv_scan_log?order=ran_at.desc&limit=25', headers).catch(function(){return []; })),
-      heavy(light ? null : fetchAllRows(base, 'deal_sheets?order=updated_at.desc', headers).catch(function(){return []; })),
-      heavy(light ? null : fetchAllRows(base, 'loi_letters?order=updated_at.desc', headers).catch(function(){return []; })),
+      lazyQ('deal_sheets', light, base, headers),
+      lazyQ('loi_letters', light, base, headers),
       heavy(light ? null : fetchAllRows(base, 'listings?order=updated_at.desc', headers).catch(function(){return []; })),
       heavy(light ? null : fetchAllRows(base, 'inv_recurring?order=id.asc', headers).catch(function(){return []; })),
-      heavy(light ? null : fetchAllRows(base, 'commercial_prospects?order=updated_at.desc', headers).catch(function(){return []; })),
-      heavy(light ? null : fetchAllRows(base, 'nc_communities?order=updated_at.desc', headers).catch(function(){return []; })),
-      heavy(light ? null : fetchAllRows(base, 'drip_messages?order=updated_at.desc', headers).catch(function(){return []; })),
+      lazyQ('commercial_prospects', light, base, headers),
+      lazyQ('nc_communities', light, base, headers),
+      lazyQ('drip_messages', light, base, headers),
       fetchAllRows(base, 'meetings?start_at=gte.'+encodeURIComponent(new Date(Date.now()-120*86400000).toISOString())+'&order=start_at.asc', headers).catch(function(){return []; })
     ]);
     var rc = results[0], rn = results[1], rf = results[2], rd = results[3], rtx = results[4];
@@ -760,6 +799,7 @@ async function loadFromDB(light){
     D.forEach(function(d){ d.id = typeof d.id === 'string' ? parseInt(d.id)||d.id : d.id; d.contactId = typeof d.contactId === 'string' ? parseInt(d.contactId) : d.contactId; });
     sv();
     showSyncStatus('live');
+    if(!light && curPage && LAZY_PAGES[curPage] && !lazyReady(LAZY_PAGES[curPage])) lazyThenShow(curPage);
     return true;
   }catch(e){ console.log('loadFromDB error:', e); showSyncStatus('error'); return false; }
 }
@@ -1095,6 +1135,13 @@ function sp(id, fromHistory){
   try{ openActiveNavSection(); }catch(e){}   // keep the active item's section expanded
   ge('pageTitle').textContent=pn[id]||id;
   csb();
+  if(supaReady && LAZY_PAGES[id] && !lazyReady(LAZY_PAGES[id])){
+    var _pgEl=ge('page-'+id);
+    if(_pgEl && !_pgEl.querySelector('.lazy-loading')){ var _ld=document.createElement('div'); _ld.className='lazy-loading'; _ld.style.cssText='color:var(--text3);padding:20px 0;'; _ld.textContent='Loading…'; _pgEl.insertBefore(_ld,_pgEl.firstChild); }
+    lazyThenShow(id);
+    return;
+  }
+  var _ldOld=document.querySelector('#page-'+id+' .lazy-loading'); if(_ldOld) _ldOld.remove();
   if(id==='briefing'){rb();loadBriefingSchedule();loadSendingControls();}
   else if(id==='dashboard'){rd();loadBriefingSchedule();loadSendingControls();}
   else if(id==='pipeline')rp();
@@ -12385,6 +12432,7 @@ function dripContactSection(cid){
   return sec;
 }
 function dvViewSent(logId){
+  if(!lazyReady(['drip_messages'])){ ensureLazy(['drip_messages']).then(function(){ if(lazyReady(['drip_messages'])) dvViewSent(logId); }); return; }
   var l=SENDLOG.find(function(x){ return String(x.id)===String(logId); }); if(!l) return;
   var m=dvMsg(l.messageId), ct=gc(l.contactId), v=dvMsgFor(m,l.lang==='es'?'es':'en');
   dvModal('Email sent to '+dvEsc(ct?fn(ct):l.to),'<div class="dv-muted" style="margin-bottom:8px;">'+dvWhen(l.sentAt||l.created_at,true)+' · to '+dvEsc(l.to||'')+' · from '+dvEsc(l.fromEmail||'')+'<br>Subject: <b style="color:var(--text);">'+dvEsc(l.subject||'')+'</b>'+(m&&m.updated_at&&Date.parse(m.updated_at)>Date.parse(l.sentAt||l.created_at)?'<br><i>The template was edited after this was sent, so the design below may differ slightly.</i>':'')+'</div>'+(m?'<iframe class="dv-preview" sandbox="" srcdoc="'+dvEsc(dripMerge(v.html,ct))+'"></iframe>':'<div class="dv-muted">That template was deleted.</div>'),
