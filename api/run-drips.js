@@ -779,6 +779,14 @@ async function processDrips(result, health) {
   const defaultSender = await getDefaultDripSender();
   const tokenCache = {};
   let sends = 0;
+  // Per-campaign daily limit (rules.dailyCap): count what each capped campaign already sent today.
+  const capSent = {}, capFull = {};
+  for (const cid of Array.from(new Set(due.map(e => String(e.campaignId))))) {
+    const cc = campById[cid]; const cap = cc ? parseInt(rulesOf(cc).dailyCap) || 0 : 0;
+    if (!cap) continue;
+    const rows = await supaGet('send_log?kind=eq.email&status=eq.sent&campaignId=eq.' + encodeURIComponent(cid) + '&sentAt=gte.' + encodeURIComponent(todayStartIso) + '&select=id&limit=5000');
+    capSent[cid] = Array.isArray(rows) ? rows.length : 0;
+  }
   const today = todayMtn();
 
   for (const enr of due) {
@@ -794,6 +802,16 @@ async function processDrips(result, health) {
     }
     const step = camp.steps[enr.stepIndex];
     if (!step) { await supaPatch('enrollments?id=eq.' + enr.id, { status: 'done', nextSendAt: null, updated_at: nowIso }); R.completed++; continue; }
+    // Daily limit reached for this campaign: everyone still due today moves to the next sending day.
+    const capN = parseInt(rules.dailyCap) || 0;
+    if (capN && step.type === 'email' && (capSent[String(camp.id)] || 0) >= capN && String(enr.id) !== String(FORCE_ENR)) {
+      if (!capFull[String(camp.id)]) {
+        capFull[String(camp.id)] = true;
+        await supaPatch('enrollments?campaignId=eq.' + encodeURIComponent(camp.id) + '&status=eq.active&nextSendAt=lte.' + encodeURIComponent(new Date(mtnToUtcMs(addDaysStr(today, 1), '00:00')).toISOString()),
+          { nextSendAt: nextSendAt(today, 1, rules), updated_at: nowIso });
+      }
+      R.skipped++; continue;
+    }
     R.checked++;
     if (unsubSet[String(enr.contactId)]) {
       await supaPatch('enrollments?id=eq.' + enr.id, { status: 'unsubscribed', nextSendAt: null, reason: 'Unsubscribed', updated_at: nowIso }); R.skipped++; continue;
@@ -859,6 +877,7 @@ async function processDrips(result, health) {
     }
     await logEvent({ id: logId, kind: 'email', status: 'sent', sentAt: new Date().toISOString(), enrollmentId: enr.id, campaignId: camp.id, contactId: c.id, stepIndex: enr.stepIndex, subject: subject, to: to, lang: lang, messageId: msg.id, threadId: sent.threadId, gmailId: sent.messageId, fromEmail: fromFor(memberId) ? SEND_AS.fromEmail : tok.email });
     sentToday[String(c.id)] = true;
+    if (capSent[String(camp.id)] != null) capSent[String(camp.id)]++;
     await advance();
     sends++; R.sent++;
   }

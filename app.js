@@ -11733,6 +11733,41 @@ function dripSteps(camp){
 }
 function dvNormCamps(){ CAMP.forEach(function(c){ c.steps = dripSteps(c); if(c.live==null) c.live=false; if(!c.rules) c.rules=Object.assign({}, DRIP_DEFAULT_RULES); }); }
 function dvSaveCamp(c){ c.updated_at=nowISO(); dripSave('campaigns',[JSON.parse(JSON.stringify(c))]); }
+// Daily limit: spread this campaign's scheduled sends so no day has more than rules.dailyCap.
+// Each person starts from their "natural" date (worked out from when they were added or last
+// emailed + the step's wait), so raising or clearing the limit brings people back earlier too.
+// Nothing new is stored: the natural date is recalculated from existing data each time.
+// Today's already-sent emails count toward today. Returns how many dates changed.
+function dvNaturalDay(e, c, r){
+  var st=dripSteps(c)[e.stepIndex]; if(!st) return dvDateOf(e.nextSendAt);
+  var last=SENDLOG.filter(function(l){ return String(l.enrollmentId)===String(e.id) && ((l.kind==='email'&&l.status==='sent')||l.kind==='task'||l.kind==='skipped'); })
+    .map(function(l){ return Date.parse(l.sentAt||l.created_at); }).sort(function(a,b){ return b-a; })[0];
+  var base = last ? dvDateOf(new Date(last).toISOString()) : dvDateOf(e.created_at||e.nextSendAt);
+  var nat = dvDateOf(dripNextSend(base, st.wait, r));
+  if(e.pausedUntil && dvDateOf(e.pausedUntil) > nat) nat = dvDateOf(dripNextSend(dvDateOf(e.pausedUntil), 0, r));
+  return nat;
+}
+function dvApplyCap(c, rawCap){
+  var r=dripRules(c), cap=parseInt(rawCap!==undefined?rawCap:r.dailyCap)||0;
+  var list=ENR.filter(function(e){ return String(e.campaignId)===String(c.id) && e.status==='active' && e.nextSendAt; });
+  if(!list.length) return 0;
+  list.forEach(function(e){ e._nat=dvNaturalDay(e,c,r); });
+  list.sort(function(a,b){ if(a._nat!==b._nat) return a._nat<b._nat?-1:1; var x=gc(a.contactId), y=gc(b.contactId); return (x?fn(x):'').localeCompare(y?fn(y):''); });
+  var count={}, today=dvToday();
+  count[today]=SENDLOG.filter(function(l){ return String(l.campaignId)===String(c.id) && l.kind==='email' && l.status==='sent' && dvDateOf(l.sentAt||l.created_at)===today; }).length;
+  var changed=[];
+  list.forEach(function(e){
+    var d=e._nat < today ? today : e._nat;
+    if(cap){ var g=0; while((count[d]||0)>=cap && g++<800){ d=dvDateOf(dripNextSend(d,1,r,0)); } }
+    count[d]=(count[d]||0)+1;
+    delete e._nat;
+    if(d!==dvDateOf(e.nextSendAt)){ e.nextSendAt=new Date(dvMtnMs(d,r.time)).toISOString(); e.updated_at=nowISO(); changed.push(e); }
+  });
+  var rows=changed.map(function(e){ return JSON.parse(JSON.stringify(e)); });
+  for(var i=0;i<rows.length;i+=200) dripSave('enrollments', rows.slice(i,i+200));
+  return changed.length;
+}
+function dvCapLastDay(c){ var t=ENR.filter(function(e){ return String(e.campaignId)===String(c.id) && e.status==='active' && e.nextSendAt; }).map(function(e){ return Date.parse(e.nextSendAt); }); return t.length ? new Date(Math.max.apply(null,t)).toISOString() : null; }
 function dvSaveEnr(e){ e.updated_at=nowISO(); dripSave('enrollments',[JSON.parse(JSON.stringify(e))]); }
 function dvLog(row){ var r=Object.assign({ id:Date.now()*1000+Math.floor(Math.random()*1000), status:'ok', created_at:nowISO() }, row); SENDLOG.push(r); dripSave('send_log',[r]); return r; }
 
@@ -11924,7 +11959,7 @@ function dvCampHtml(c){
   var people=dvEnrolled(c.id);
   var h='<span class="dv-back" onclick="dvGo(\'list\')">‹ All campaigns</span>'
     +'<div class="card" style="padding:18px;"><div class="dv-row dv-between dv-wrap" style="gap:14px;"><div><div class="dv-row" style="gap:8px;"><div style="font-size:22px;font-weight:700;">'+dvEsc(c.name)+'</div><span class="dv-link" style="font-size:14px;" onclick="dvRenameCamp('+c.id+')">Rename</span></div>'
-    +'<div class="dv-muted" style="margin-top:4px;">Sends from <b style="color:var(--text);">'+dvEsc(sender)+'</b> · '+(r.weekends?'weekdays':'every day')+' at '+dvTimeLbl(r.time)+' Mountain'+(r.endDate?' · <b style="color:var(--text);">stops '+dvWhen(dvMtnMs(r.endDate,'12:00'))+'</b>':'')+'</div></div>'
+    +'<div class="dv-muted" style="margin-top:4px;">Sends from <b style="color:var(--text);">'+dvEsc(sender)+'</b> · '+(r.weekends?'weekdays':'every day')+' at '+dvTimeLbl(r.time)+' Mountain'+(r.dailyCap?' · <b style="color:var(--text);">max '+r.dailyCap+'/day</b>':'')+(r.endDate?' · <b style="color:var(--text);">stops '+dvWhen(dvMtnMs(r.endDate,'12:00'))+'</b>':'')+'</div></div>'
     +'<div class="dv-row"><div class="dv-seg"><div class="'+(!c.live?'on':'')+'" onclick="dvSetLive('+c.id+',false)">Draft</div><div class="'+(c.live?'on':'')+'" onclick="dvSetLive('+c.id+',true)">Live</div></div></div></div>'
     +'<div class="dv-note" style="margin-top:14px;">'+(c.live?'<b style="color:var(--lead);">Live:</b> enrolled contacts get these on schedule. See exactly what’s going out in the <span class="dv-link" onclick="dvGo(\'outbox\')">Outbox</span>.':'<b>Draft:</b> nothing sends. Add your designs, send yourself a test from each email, then switch to Live.')+'</div></div>'
     +'<div class="dv-tabs"><div class="dv-tab'+(DV.tab==='steps'?' on':'')+'" onclick="DV.tab=\'steps\';renderDrips()">Steps ('+dripSteps(c).length+')</div><div class="dv-tab'+(DV.tab==='people'?' on':'')+'" onclick="DV.tab=\'people\';renderDrips()">Enrolled ('+people.length+')</div><div class="dv-tab'+(DV.tab==='rules'?' on':'')+'" onclick="DV.tab=\'rules\';renderDrips()">Rules</div>'
@@ -12186,7 +12221,9 @@ function dvDoAdd(){
   });
   try{ pausePoll(60000); }catch(e){}
   dripSave('enrollments', batch);
+  var capMoved = dvApplyCap(c);
   dvClose(); DV.tab='people'; renderDrips();
+  if(capMoved){ dvToast(targets.length+' added — limited to '+dripRules(c).dailyCap+' a day, so they go out through '+dvWhen(dvCapLastDay(c))); return; }
   if(per) dvToast(targets.length+' added — '+per+' a day, '+dvWhen(starts[0])+' through '+dvWhen(starts[starts.length-1])+(c.live?'':' (once the campaign is Live)'));
   else dvToast(targets.length+' added — step 1 goes out '+dvWhen(first,true)+(c.live?'':' (once the campaign is Live)'));
 }
@@ -12204,12 +12241,18 @@ function dvRulesHtml(c){
     +'<div class="dv-set"><div><div class="t">Skip weekends</div><div class="dv-muted">Anything due on Saturday or Sunday goes out Monday instead.</div></div>'+dvSw(r.weekends,'dvSetRule('+id+',\'weekends\',this.checked)')+'</div>'
     +'<div class="dv-set"><div><div class="t">Send time</div><div class="dv-muted">Campaign emails go out at this time, Mountain time (within 15 minutes).</div></div><select class="dv-sel" onchange="dvSetRule('+id+',\'time\',this.value)">'+times.sort().map(function(t){ return '<option value="'+t+'"'+(t===r.time?' selected':'')+'>'+dvTimeLbl(t)+'</option>'; }).join('')+'</select></div>'
     +'<div class="dv-set"><div><div class="t">No more than one campaign email a day</div><div class="dv-muted">If someone is in two campaigns and both are due the same day, the second waits until the next day.</div></div>'+dvSw(r.oneADay,'dvSetRule('+id+',\'oneADay\',this.checked)')+'</div>'
+    +'<div class="dv-set"><div><div class="t">Most emails per day</div><div class="dv-muted">Optional limit for this campaign. Once that many have gone out in a day, everyone else waits for the next sending day. Leave blank for no limit.</div></div><div class="dv-row"><input type="number" min="1" max="2000" class="dv-sel" style="width:110px;" placeholder="No limit" value="'+(r.dailyCap||'')+'" onchange="dvSetRule('+id+',\'dailyCap\',parseInt(this.value)>0?parseInt(this.value):null)"></div></div>'
     +'<div class="dv-set"><div><div class="t">Stop sending on</div><div class="dv-muted">Optional end date. Nothing from this campaign goes out on or after this day; anyone still in it is marked finished that morning.</div></div><div class="dv-row"><input type="date" class="dv-sel" value="'+(r.endDate||'')+'" onchange="dvSetRule('+id+',\'endDate\',this.value||null)">'+(r.endDate?'<span class="dv-link" style="font-size:13px;" onclick="dvSetRule('+id+',\'endDate\',null)">Clear</span>':'')+'</div></div>'
     +'<div class="dv-set" style="border:none;"><div><div class="t">Send from</div><div class="dv-muted">The Gmail account these emails come from. Replies come back to this inbox. It must be connected on the Gmail tab.</div></div><select class="dv-sel" onchange="dvSetRule('+id+',\'fromMemberId\',this.value||null)"><option value="">Default ('+dvEsc(dvSenderLabel(null))+')</option>'+senders.map(function(m){ return '<option value="'+m.id+'"'+(String(r.fromMemberId)===String(m.id)?' selected':'')+'>'+dvEsc(fn(m)+' — '+m.email)+'</option>'; }).join('')+'</select></div>'
     +'</div>';
 }
 function dvSetRule(id,k,v){
   var c=dvCamp(id), r=dripRules(c); r[k]=v; c.rules=r; dvSaveCamp(c);
+  if(k==='dailyCap'){
+    var mv=dvApplyCap(c, v||0); renderDrips();
+    dvToast(v ? ('Saved — at most '+v+' a day'+(mv?(' · '+mv+' people moved to later days'):'')) : 'Saved — no daily limit');
+    return;
+  }
   if(k==='time'||k==='weekends'){   // re-time everyone's next step to the new schedule
     var st=dripSteps(c), moved=0;
     ENR.forEach(function(e){
@@ -12222,6 +12265,7 @@ function dvSetRule(id,k,v){
       var next = dripNextSend(base, st[e.stepIndex].wait, r);
       if(next!==e.nextSendAt){ e.nextSendAt=next; dvSaveEnr(e); moved++; }
     });
+    moved += dvApplyCap(c);
     if(moved){ renderDrips(); dvToast('Saved — '+moved+' scheduled step'+(moved===1?'':'s')+' re-timed to the new rule'); return; }
   }
   renderDrips(); dvToast('Saved');
