@@ -67,10 +67,16 @@ module.exports = async function (req, res) {
         'This unsubscribe link is invalid or incomplete. If you want to stop receiving our emails, just reply to one and let us know.'));
     }
     try {
-      let email = '';
+      let email = '', name = '';
       try {
-        const rows = await supa('contacts?select=email&id=eq.' + encodeURIComponent(cid) + '&limit=1');
-        if (Array.isArray(rows) && rows[0] && rows[0].email) email = rows[0].email;
+        const rows = await supa('contacts?select=email,first,last&id=eq.' + encodeURIComponent(cid) + '&limit=1');
+        if (Array.isArray(rows) && rows[0]) { email = rows[0].email || ''; name = [rows[0].first, rows[0].last].filter(Boolean).join(' '); }
+      } catch (e) {}
+      // Already unsubscribed? (clicking the link twice shouldn't create a second task)
+      let already = false;
+      try {
+        const ex = await supa('drip_unsubs?select=contact_id&contact_id=eq.' + encodeURIComponent(cid) + '&limit=1');
+        already = Array.isArray(ex) && ex.length > 0;
       } catch (e) {}
       await fetch(`${SUPA_URL}/rest/v1/drip_unsubs`, {
         method: 'POST', headers: svcHeaders({ 'Prefer': 'resolution=merge-duplicates' }),
@@ -84,6 +90,17 @@ module.exports = async function (req, res) {
         method: 'POST', headers: svcHeaders({ 'Prefer': 'return=minimal' }),
         body: JSON.stringify([{ id: Date.now() * 1000 + Math.floor(Math.random() * 1000), kind: 'unsubscribe', status: 'ok', contactId: Number(cid) || null, note: 'Clicked the unsubscribe link', created_at: new Date().toISOString() }])
       }).catch(function () {});
+      if (!already) {
+        // Heads-up for the whole team (assignedTo null = everyone).
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
+        await fetch(`${SUPA_URL}/rest/v1/followups`, {
+          method: 'POST', headers: svcHeaders({ 'Prefer': 'return=minimal' }),
+          body: JSON.stringify([{ id: Date.now() * 1000 + Math.floor(Math.random() * 1000), contactId: Number(cid) || null, transactionId: null,
+            label: (name || email || 'A contact') + ' unsubscribed from campaign emails',
+            date: today, pri: 'warn', done: false, assignedTo: null,
+            notes: 'Clicked the unsubscribe link in a campaign email. They have been removed from every campaign and are blocked from being added again. Nothing else to do — check this off once seen.' }])
+        }).catch(function () {});
+      }
       return res.status(200).send(unsubPage('Unsubscribed',
         (email ? email.replace(/[<>&]/g, '') + ' ' : 'You ')
         + 'will no longer receive our marketing emails. If this was a mistake, reply to any of our emails and we\'ll add you back.',

@@ -800,6 +800,7 @@ async function loadFromDB(light){
     sv();
     showSyncStatus('live');
     if(!light && curPage && LAZY_PAGES[curPage] && !lazyReady(LAZY_PAGES[curPage])) lazyThenShow(curPage);
+    if(!light) dvLoadUnsubs().then(function(){ if(curPage==='contacts') rc(); if(curDet!=null && gc(curDet) && ge('detHdr') && ge('detHdr').children.length) try{ vc(curDet); }catch(e){} });
     return true;
   }catch(e){ console.log('loadFromDB error:', e); showSyncStatus('error'); return false; }
 }
@@ -1850,6 +1851,7 @@ function rc(){
     var displayName = curSort==='first' ? fn(c) : ((c.last||'') + (c.first ? ', '+c.first : ''));
     var nameEl = mkDiv('flex:1;min-width:0;font-size:15px;font-weight:600;color:var(--text);', displayName);
     row.appendChild(nameEl);
+    if(dvIsUnsub(c.id)){ var ubl=mkDiv('flex-shrink:0;font-size:12px;font-weight:600;color:var(--danger);border:1px solid var(--danger);border-radius:10px;padding:1px 8px;','No campaign emails'); ubl.title='Unsubscribed — blocked from all drip campaigns'; row.appendChild(ubl); }
     grid.appendChild(row);
   });
 }
@@ -1900,6 +1902,7 @@ function vc(id){
   var nd=mkDiv('');nd.appendChild(mkDiv('det-name',fn(c)));nd.children[0].className='det-name';
   var mt=mkDiv('det-meta','');mt.className='det-meta';
   ctypes(c).forEach(function(t){ var tg=document.createElement('span');tg.className='tag tag-'+t;tg.style.marginRight='4px';tg.textContent=t;mt.appendChild(tg); });
+  if(dvIsUnsub(c.id)){ var ub=document.createElement('span'); ub.className='tag'; ub.style.cssText='margin-right:4px;background:rgba(201,76,76,.15);color:var(--danger);border:1px solid var(--danger);'; ub.textContent='No campaign emails'; ub.title='Unsubscribed — blocked from all drip campaigns'; mt.appendChild(ub); }
   mt.appendChild(document.createTextNode(' Added '+rt(c.added)));nd.appendChild(mt);
   var xb=mkBtn('det-x','\u2715','');xb.addEventListener('click',cd);
   hdr.appendChild(av);hdr.appendChild(nd);hdr.appendChild(xb);
@@ -12060,8 +12063,14 @@ function dvRemove(id){ var e=dvEnr(id), ct=gc(e.contactId); if(!confirm('Remove 
 // ---- adding people ----
 async function dvLoadUnsubs(){
   if(!supaReady){ DRIP_UNSUBS={}; return; }
-  try{ var h=await getAuthHeaders(); var r=await fetch(SUPA_URL+'/rest/v1/drip_unsubs?select=contact_id,created_at&limit=10000',{headers:h, cache:'no-store'}); var j=await r.json(); DRIP_UNSUBS={}; (Array.isArray(j)?j:[]).forEach(function(u){ DRIP_UNSUBS[String(u.contact_id)]=u.created_at||1; }); }catch(e){ DRIP_UNSUBS={}; }
+  try{ var h=await getAuthHeaders(); var r=await fetch(SUPA_URL+'/rest/v1/drip_unsubs?select=contact_id,created_at&limit=10000',{headers:h, cache:'no-store'}); var j=await r.json();
+    if(!r.ok || !Array.isArray(j)) throw new Error('load failed');
+    DRIP_UNSUBS={}; j.forEach(function(u){ DRIP_UNSUBS[String(u.contact_id)]=u.created_at||1; }); }
+  catch(e){ DRIP_UNSUBS=null; }
 }
+// True when we could not confirm who is unsubscribed — adding to campaigns is blocked until we can.
+function dvUnsubsUnknown(){ return supaReady && !DRIP_UNSUBS; }
+function dvIsUnsub(cid){ return !!(DRIP_UNSUBS && DRIP_UNSUBS[String(cid)]); }
 // Contact page: show when someone is unsubscribed, with a way to put them back on.
 function dvFillUnsubBox(cid){
   var box=ge('dvUnsubBox'); if(!box || String(box.getAttribute('data-cid'))!==String(cid)) return;
@@ -12086,6 +12095,7 @@ async function dvResubscribe(cid){
 async function dvAddPeople(cid){
   window._dvAdd={cid:cid, mode:'pick', picked:{}, q:'', cat:''};
   await dvLoadUnsubs();
+  if(dvUnsubsUnknown()){ alert('Could not check the unsubscribe list right now, so adding contacts is paused to be safe. Try again in a moment.'); return; }
   dvRenderAdd();
 }
 function dvCats(){ var m={}; C.forEach(function(c){ var k=(c.category||'').trim(); if(k) m[k]=(m[k]||0)+1; }); return Object.keys(m).sort().map(function(k){ return [k,m[k]]; }); }
@@ -12160,7 +12170,8 @@ function dvRenderAddCount(){
 function dvDoAdd(){
   var A=window._dvAdd, c=dvCamp(A.cid), r=dripRules(c), st=dripSteps(c);
   if(!st.length){ alert('This campaign has no steps yet.'); return; }
-  var targets = dvAddTargets();
+  if(dvUnsubsUnknown()){ alert('Could not check the unsubscribe list, so nothing was added. Try again in a moment.'); return; }
+  var targets = dvAddTargets().filter(function(ct){ return !dvIsUnsub(ct.id); });   // never re-add someone who unsubscribed
   if(!targets.length){ alert(A.mode==='pick'?'Pick at least one contact.':'Nobody in that category can be added.'); return; }
   if(targets.length>25 && !confirm('Add '+targets.length+' contacts to “'+c.name+'”?')) return;
   var first=dripNextSend(dvToday(), st[0].wait, r), me=dvMe(), batch=[], base=Date.now();
@@ -12546,6 +12557,8 @@ async function dvQuickAdd(cid){
   var ct=gc(cid); if(!ct) return;
   if(!CAMP.length){ alert('No campaigns yet. Create one in Drip Campaigns first.'); return; }
   await dvLoadUnsubs();
+  if(dvUnsubsUnknown()){ alert('Could not check the unsubscribe list right now, so adding to a campaign is paused to be safe. Try again in a moment.'); return; }
+  if(dvIsUnsub(cid)){ alert(fn(ct)+' unsubscribed from campaign emails and can’t be added to any campaign. If they asked to get your emails again, use Resubscribe on their contact page first.'); return; }
   var b=CAMP.map(function(c,k){ var why=dvSkipReason(ct,c.id); return '<label class="dv-pick'+(why?' off':'')+'"><input type="radio" name="dvQc" value="'+c.id+'"'+(why?' disabled':'')+'><div style="flex:1;"><b>'+dvEsc(c.name)+'</b> <span class="dv-pill '+(c.live?'dv-green':'dv-gray')+'">'+(c.live?'LIVE':'DRAFT')+'</span><div class="dv-muted">'+dripSteps(c).length+' steps</div></div>'+(why?'<span class="dv-muted">'+why+'</span>':'')+'</label>'; }).join('');
   dvModal('Add '+dvEsc(fn(ct))+' to a campaign', b, '<button class="btn btn-g" onclick="dvClose()">Cancel</button><button class="btn btn-p" onclick="dvDoQuick('+cid+')">Add</button>');
 }
