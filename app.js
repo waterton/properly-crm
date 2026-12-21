@@ -10337,6 +10337,110 @@ if(ge('docSearch')) ge('docSearch').addEventListener('input', renderDocsPage);
 if(ge('docTypeFilter')) ge('docTypeFilter').addEventListener('change', renderDocsPage);
 if(ge('docClear')) ge('docClear').addEventListener('click', function(){ ge('docSearch').value=''; ge('docTypeFilter').value=''; if(ge('docShowArchived')) ge('docShowArchived').checked=false; selectedDocs.clear(); renderDocsPage(); });
 if(ge('docShowArchived')) ge('docShowArchived').addEventListener('change', function(){ selectedDocs.clear(); renderDocsPage(); });
+if(ge('docUploadBtn')) ge('docUploadBtn').addEventListener('click', function(){ docUploadModal(); });
+
+// ---- Upload documents straight from the Documents page ----------------------
+// Pick one or more files, the transaction they belong to (which also files them
+// under that transaction's client) and a document type.
+var DOC_TYPE_DEFAULTS = ['Buyer Agency Agreement','Listing Agreement','REPC','Counter Offer','Addendum',
+  'Seller Disclosure','Pre-Approval Letter','Earnest Money Receipt','Inspection Report','Appraisal',
+  'Title Commitment','Closing Disclosure','Settlement Statement','ID / Verification','Other'];
+function docTxLabel(t){
+  var c = gc(t.contactId);
+  var who = c ? fn(c) : 'No contact';
+  var kind = t.type==='seller' ? 'Seller' : (t.type==='buyer' ? 'Buyer' : (t.type||''));
+  return who + ' — ' + (t.address || '(no address yet)') + (kind?(' · '+kind):'') + (t.status==='closed'?' · closed':'');
+}
+function docUploadModal(preTxId){
+  var ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px;';
+  var box = document.createElement('div');
+  box.style.cssText = 'background:var(--card,var(--bg2));border:1px solid var(--border);border-radius:12px;width:100%;max-width:560px;max-height:90vh;overflow:auto;padding:20px;';
+  ov.appendChild(box);
+  var files = [];
+  var open = TX.filter(function(t){ return t.status !== 'closed'; });
+  var closed = TX.filter(function(t){ return t.status === 'closed'; });
+  var byName = function(a,b){ return docTxLabel(a).localeCompare(docTxLabel(b)); };
+  open.sort(byName); closed.sort(byName);
+  var types = DOC_TYPE_DEFAULTS.slice();
+  DOCS.forEach(function(d){ if(d.doc_type && types.indexOf(d.doc_type)===-1) types.push(d.doc_type); });
+  var esc = function(x){ return String(x==null?'':x).replace(/[&<>"]/g,function(ch){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]; }); };
+  var lbl = 'font-size:14px;text-transform:uppercase;letter-spacing:1.2px;color:var(--text3);display:block;margin:14px 0 6px;';
+  box.innerHTML =
+    '<div style="font-size:22px;font-weight:600;margin-bottom:4px;">Upload document</div>'
+   +'<div style="color:var(--text3);font-size:15px;">It will be filed under the transaction and its client.</div>'
+   +'<label style="'+lbl+'">File(s)</label>'
+   +'<div id="duDrop" style="border:2px dashed var(--border);border-radius:10px;padding:22px;text-align:center;cursor:pointer;color:var(--text2);">Drop files here or <u>click to choose</u><div style="font-size:13px;color:var(--text3);margin-top:4px;">PDF, image, Word… up to 20 MB each</div></div>'
+   +'<div id="duFiles" style="margin-top:8px;font-size:15px;"></div>'
+   +'<label style="'+lbl+'">Transaction</label>'
+   +'<select id="duTx" class="fsel" style="width:100%;padding:8px;font-size:16px;">'
+     +'<option value="">— Pick a transaction —</option>'
+     +(open.length?'<optgroup label="Open">'+open.map(function(t){ return '<option value="'+esc(t.id)+'">'+esc(docTxLabel(t))+'</option>'; }).join('')+'</optgroup>':'')
+     +(closed.length?'<optgroup label="Closed">'+closed.map(function(t){ return '<option value="'+esc(t.id)+'">'+esc(docTxLabel(t))+'</option>'; }).join('')+'</optgroup>':'')
+   +'</select>'
+   +'<label style="'+lbl+'">Document type</label>'
+   +'<input id="duType" class="fi" list="duTypes" style="width:100%;padding:8px;font-size:16px;" placeholder="e.g. Buyer Agency Agreement">'
+   +'<datalist id="duTypes">'+types.map(function(t){ return '<option value="'+esc(t)+'">'; }).join('')+'</datalist>'
+   +'<label style="'+lbl+'">Note (optional)</label>'
+   +'<input id="duNote" class="fi" style="width:100%;padding:8px;font-size:16px;" placeholder="e.g. Signed by both buyers 12/20">'
+   +'<div id="duMsg" style="margin-top:12px;font-size:15px;color:var(--danger);min-height:18px;"></div>'
+   +'<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">'
+     +'<button class="btn btn-g" id="duCancel">Cancel</button><button class="btn btn-p" id="duSave">Upload</button></div>';
+  document.body.appendChild(ov);
+  var q = function(id){ return box.querySelector('#'+id); };
+  if(preTxId!=null) q('duTx').value = String(preTxId);
+  var close = function(){ if(ov.parentNode) ov.parentNode.removeChild(ov); };
+  q('duCancel').addEventListener('click', close);
+  ov.addEventListener('click', function(e){ if(e.target===ov) close(); });
+  function showFiles(){
+    q('duFiles').innerHTML = files.map(function(f,i){
+      return '<div style="display:flex;gap:8px;align-items:center;padding:3px 0;"><span style="flex:1;word-break:break-word;">'+esc(f.name)+' <span style="color:var(--text3);">('+Math.max(1,Math.round(f.size/1024))+' KB)</span></span><button class="btn btn-g" data-rm="'+i+'" style="padding:2px 8px;font-size:14px;">✕</button></div>';
+    }).join('');
+    Array.prototype.forEach.call(q('duFiles').querySelectorAll('[data-rm]'), function(b){
+      b.addEventListener('click', function(){ files.splice(parseInt(b.getAttribute('data-rm')),1); showFiles(); });
+    });
+  }
+  function addFiles(list){
+    Array.prototype.forEach.call(list||[], function(f){
+      if(f.size > 20*1024*1024){ q('duMsg').textContent = f.name+' is over 20 MB and was skipped.'; return; }
+      files.push(f);
+    });
+    showFiles();
+  }
+  var drop = q('duDrop');
+  drop.addEventListener('click', function(){
+    var inp = document.createElement('input'); inp.type='file'; inp.multiple=true; inp.style.display='none';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', function(){ addFiles(inp.files); if(inp.parentNode) inp.parentNode.removeChild(inp); });
+    inp.click();
+  });
+  drop.addEventListener('dragover', function(e){ e.preventDefault(); drop.style.borderColor='var(--accent)'; });
+  drop.addEventListener('dragleave', function(){ drop.style.borderColor='var(--border)'; });
+  drop.addEventListener('drop', function(e){ e.preventDefault(); drop.style.borderColor='var(--border)'; addFiles(e.dataTransfer && e.dataTransfer.files); });
+  q('duSave').addEventListener('click', async function(){
+    var msg = q('duMsg'); msg.textContent='';
+    if(!files.length){ msg.textContent='Choose at least one file.'; return; }
+    var txId = q('duTx').value;
+    if(!txId){ msg.textContent='Pick the transaction these belong to.'; return; }
+    var tx = TX.find(function(t){ return String(t.id)===String(txId); });
+    if(!tx){ msg.textContent='That transaction was not found.'; return; }
+    var type = q('duType').value.trim() || null;
+    var note = q('duNote').value.trim() || null;
+    var cid = tx.contactId!=null ? (parseInt(tx.contactId)||tx.contactId) : null;
+    var btn = q('duSave'); btn.disabled = true;
+    var done = 0, errs = [];
+    for(var i=0;i<files.length;i++){
+      btn.textContent = 'Uploading '+(i+1)+' of '+files.length+'…';
+      try{ await saveDocument(files[i], { transaction_id: tx.id, contact_id: cid, doc_type: type, summary: note }); done++; }
+      catch(e){ errs.push(files[i].name+': '+e.message); }
+    }
+    btn.disabled = false; btn.textContent = 'Upload';
+    if(errs.length){ msg.textContent = (done?done+' uploaded. ':'')+'Problems: '+errs.join(' · '); files = []; showFiles(); }
+    else close();
+    if(curPage==='documents') renderDocsPage();
+    if(typeof showToast==='function') try{ showToast(done+' document'+(done===1?'':'s')+' uploaded'); }catch(e){}
+  });
+}
 
 // ---- Reminder settings ----
 if(ge('btnReminderSettings')) ge('btnReminderSettings').addEventListener('click', openReminderSettings);
