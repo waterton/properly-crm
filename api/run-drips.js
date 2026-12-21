@@ -827,7 +827,7 @@ async function processDrips(result, health) {
     const advance = async () => {
       const ni = enr.stepIndex + 1;
       if (ni >= camp.steps.length) { await supaPatch('enrollments?id=eq.' + enr.id, { stepIndex: ni, status: 'done', nextSendAt: null, updated_at: new Date().toISOString() }); R.completed++; }
-      else await supaPatch('enrollments?id=eq.' + enr.id, { stepIndex: ni, nextSendAt: nextSendAt(today, camp.steps[ni].wait, rules), updated_at: new Date().toISOString() });
+      else await supaPatch('enrollments?id=eq.' + enr.id, { stepIndex: ni, nextSendAt: nextSendAt(today, camp.steps[ni].wait, rules), capFrom: null, updated_at: new Date().toISOString() });
     };
     const release = async (atIso) => supaPatch('enrollments?id=eq.' + enr.id, { nextSendAt: atIso });
 

@@ -11733,38 +11733,34 @@ function dripSteps(camp){
 }
 function dvNormCamps(){ CAMP.forEach(function(c){ c.steps = dripSteps(c); if(c.live==null) c.live=false; if(!c.rules) c.rules=Object.assign({}, DRIP_DEFAULT_RULES); }); }
 function dvSaveCamp(c){ c.updated_at=nowISO(); dripSave('campaigns',[JSON.parse(JSON.stringify(c))]); }
-// Daily limit: spread this campaign's scheduled sends so no day has more than rules.dailyCap.
-// Each person starts from their "natural" date (worked out from when they were added or last
-// emailed + the step's wait), so raising or clearing the limit brings people back earlier too.
-// Nothing new is stored: the natural date is recalculated from existing data each time.
-// Today's already-sent emails count toward today. Returns how many dates changed.
-function dvNaturalDay(e, c, r){
-  var st=dripSteps(c)[e.stepIndex]; if(!st) return dvDateOf(e.nextSendAt);
-  var last=SENDLOG.filter(function(l){ return String(l.enrollmentId)===String(e.id) && ((l.kind==='email'&&l.status==='sent')||l.kind==='task'||l.kind==='skipped'); })
-    .map(function(l){ return Date.parse(l.sentAt||l.created_at); }).sort(function(a,b){ return b-a; })[0];
-  var base = last ? dvDateOf(new Date(last).toISOString()) : dvDateOf(e.created_at||e.nextSendAt);
-  var nat = dvDateOf(dripNextSend(base, st.wait, r));
-  if(e.pausedUntil && dvDateOf(e.pausedUntil) > nat) nat = dvDateOf(dripNextSend(dvDateOf(e.pausedUntil), 0, r));
-  return nat;
-}
+// Daily limit ("Most emails per day" on the Rules tab).
+// Spreads this campaign's scheduled sends so no day has more than the limit. When the limit
+// pushes someone later, their original date is kept in enrollments.capFrom; raising or clearing
+// the limit brings them back toward that date. People without capFrom are never moved earlier,
+// so hand postponements and "Spread out" starts are left alone.
+// Today's already-sent emails count toward today. Returns how many people's dates changed.
 function dvApplyCap(c, rawCap){
   var r=dripRules(c), cap=parseInt(rawCap!==undefined?rawCap:r.dailyCap)||0;
   var list=ENR.filter(function(e){ return String(e.campaignId)===String(c.id) && e.status==='active' && e.nextSendAt; });
   if(!list.length) return 0;
-  list.forEach(function(e){ e._nat=dvNaturalDay(e,c,r); });
-  list.sort(function(a,b){ if(a._nat!==b._nat) return a._nat<b._nat?-1:1; var x=gc(a.contactId), y=gc(b.contactId); return (x?fn(x):'').localeCompare(y?fn(y):''); });
+  list.forEach(function(e){ e._own = e.capFrom || dvDateOf(e.nextSendAt); });
+  list.sort(function(a,b){ if(a._own!==b._own) return a._own<b._own?-1:1; var x=gc(a.contactId), y=gc(b.contactId); return (x?fn(x):'').localeCompare(y?fn(y):''); });
   var count={}, today=dvToday();
   count[today]=SENDLOG.filter(function(l){ return String(l.campaignId)===String(c.id) && l.kind==='email' && l.status==='sent' && dvDateOf(l.sentAt||l.created_at)===today; }).length;
   var changed=[];
   list.forEach(function(e){
-    var d=e._nat < today ? today : e._nat;
-    if(cap){ var g=0; while((count[d]||0)>=cap && g++<800){ d=dvDateOf(dripNextSend(d,1,r,0)); } }
+    var own=e._own; delete e._own;
+    var d = own < today ? today : own;
+    if(cap){ var g=0; while((count[d]||0)>=cap && g++<2000){ d=dvDateOf(dripNextSend(d,1,r,0)); } }
     count[d]=(count[d]||0)+1;
-    delete e._nat;
-    if(d!==dvDateOf(e.nextSendAt)){ e.nextSendAt=new Date(dvMtnMs(d,r.time)).toISOString(); e.updated_at=nowISO(); changed.push(e); }
+    var newFrom = (d!==own) ? own : null;
+    var curDay = dvDateOf(e.nextSendAt);
+    if(d!==curDay || (e.capFrom||null)!==newFrom){
+      if(d!==curDay) e.nextSendAt=new Date(dvMtnMs(d,r.time)).toISOString();
+      e.capFrom=newFrom; e.updated_at=nowISO(); changed.push(JSON.parse(JSON.stringify(e)));
+    }
   });
-  var rows=changed.map(function(e){ return JSON.parse(JSON.stringify(e)); });
-  for(var i=0;i<rows.length;i+=200) dripSave('enrollments', rows.slice(i,i+200));
+  for(var i=0;i<changed.length;i+=200) dripSave('enrollments', changed.slice(i,i+200));
   return changed.length;
 }
 function dvCapLastDay(c){ var t=ENR.filter(function(e){ return String(e.campaignId)===String(c.id) && e.status==='active' && e.nextSendAt; }).map(function(e){ return Date.parse(e.nextSendAt); }); return t.length ? new Date(Math.max.apply(null,t)).toISOString() : null; }
@@ -12221,7 +12217,7 @@ function dvDoAdd(){
   });
   try{ pausePoll(60000); }catch(e){}
   dripSave('enrollments', batch);
-  var capMoved = dvApplyCap(c);
+  var capMoved = parseInt(dripRules(c).dailyCap) ? dvApplyCap(c) : 0;
   dvClose(); DV.tab='people'; renderDrips();
   if(capMoved){ dvToast(targets.length+' added — limited to '+dripRules(c).dailyCap+' a day, so they go out through '+dvWhen(dvCapLastDay(c))); return; }
   if(per) dvToast(targets.length+' added — '+per+' a day, '+dvWhen(starts[0])+' through '+dvWhen(starts[starts.length-1])+(c.live?'':' (once the campaign is Live)'));
@@ -12250,7 +12246,7 @@ function dvSetRule(id,k,v){
   var c=dvCamp(id), r=dripRules(c); r[k]=v; c.rules=r; dvSaveCamp(c);
   if(k==='dailyCap'){
     var mv=dvApplyCap(c, v||0); renderDrips();
-    dvToast(v ? ('Saved — at most '+v+' a day'+(mv?(' · '+mv+' people moved to later days'):'')) : 'Saved — no daily limit');
+    dvToast((v ? ('Saved — at most '+v+' a day') : 'Saved — no daily limit')+(mv?(' · '+mv+' people rescheduled'):''));
     return;
   }
   if(k==='time'||k==='weekends'){   // re-time everyone's next step to the new schedule
@@ -12263,9 +12259,9 @@ function dvSetRule(id,k,v){
         .map(function(l){ return Date.parse(l.sentAt||l.created_at); }).sort(function(a,b){ return b-a; })[0];
       var base = last ? dvDateOf(new Date(last).toISOString()) : dvDateOf(e.created_at||nowISO());
       var next = dripNextSend(base, st[e.stepIndex].wait, r);
-      if(next!==e.nextSendAt){ e.nextSendAt=next; dvSaveEnr(e); moved++; }
+      if(next!==e.nextSendAt || e.capFrom){ e.nextSendAt=next; e.capFrom=null; dvSaveEnr(e); moved++; }
     });
-    moved += dvApplyCap(c);
+    if(parseInt(r.dailyCap)) moved += dvApplyCap(c);
     if(moved){ renderDrips(); dvToast('Saved — '+moved+' scheduled step'+(moved===1?'':'s')+' re-timed to the new rule'); return; }
   }
   renderDrips(); dvToast('Saved');
@@ -12523,6 +12519,7 @@ function dvObSkip(eid){
   e.stepIndex++;
   if(e.stepIndex>=st.length){ e.status='done'; e.nextSendAt=null; }
   else e.nextSendAt=dripNextSend(dvToday(), st[e.stepIndex].wait, dripRules(c));
+  e.capFrom=null;
   dvSaveEnr(e); renderDrips(); dvToast(e.status==='done'?'Skipped — that was the last step':'Skipped — next step '+dvWhen(e.nextSendAt,true));
 }
 // Send one scheduled step right away (handy for testing): make it due now, save, then run the check.
@@ -12531,7 +12528,7 @@ function dvObSendNow(eid, btn){
   if(!SCTRL || !SCTRL.master || !SCTRL.drips){ alert('Campaign emails are turned off in Sending Controls, so nothing can send.'); return; }
   var what = st && st.type==='task' ? 'Create the '+dvStepLabel(c,e.stepIndex).toLowerCase()+' task' : 'Send '+dvStepLabel(c,e.stepIndex);
   if(!confirm(what+' for '+(ct?fn(ct):'this contact')+' now?'+(SCTRL.testMode?'\n\nTest mode is on — it goes to '+(SCTRL.testEmail||'the test address')+'.':'')+'\n\nTheir next step is then scheduled from today.')) return;
-  e.nextSendAt=nowISO(); e.updated_at=nowISO();
+  e.nextSendAt=nowISO(); e.updated_at=nowISO(); e.capFrom=null;
   if(btn){ btn.disabled=true; btn.textContent='Sending…'; }
   try{ pausePoll(15000); }catch(_){}
   var save = supaReady ? dbSave('enrollments',[JSON.parse(JSON.stringify(e))]) : Promise.resolve();
@@ -12541,6 +12538,7 @@ function dvObPostpone(eid){
   var e=dvEnr(eid), c=dvCamp(e.campaignId);
   var from = e.nextSendAt && Date.parse(e.nextSendAt)>Date.now() ? dvDateOf(e.nextSendAt) : dvToday();
   e.nextSendAt=dripNextSend(from, 1, dripRules(c));
+  e.capFrom=null;
   dvSaveEnr(e); renderDrips(); dvToast('Moved to '+dvWhen(e.nextSendAt,true));
 }
 
