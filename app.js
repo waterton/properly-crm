@@ -11876,8 +11876,7 @@ function dvProblems(){
   }
   var bounced=ENR.filter(function(e){ return e.status==='bounced'; });
   if(bounced.length){
-    var names=bounced.slice(0,3).map(function(e){ var c=gc(e.contactId); return '<span class="dv-link" onclick="vc('+e.contactId+')">'+dvEsc(c?fn(c):'Unknown')+'</span>'; }).join(', ');
-    out.push({level:'amber', html:'<b>'+bounced.length+' contact'+(bounced.length===1?' has':'s have')+' a bad or missing email:</b> '+names+(bounced.length>3?' + '+(bounced.length-3)+' more':'')+'. Their campaign emails are on hold. Fix the address, then click Restart on the Enrolled tab.', btn:''});
+    out.push({level:'amber', html:'<b>'+bounced.length+' contact'+(bounced.length===1?' has':'s have')+' a bad or missing email.</b> Their campaign emails are on hold. Go to the Enrolled tab to fix the email addresses, then click Restart.', btn:''});
   }
   (H.problems||[]).forEach(function(p){ out.push({level:'amber', html:dvEsc(p), btn:''}); });
   var activeDue=ENR.some(function(e){ return e.status==='active'; });
