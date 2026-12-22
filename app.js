@@ -10358,7 +10358,7 @@ function docUploadModal(preTxId){
   var ov = document.createElement('div');
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px;';
   var box = document.createElement('div');
-  box.style.cssText = 'background:var(--card,var(--bg2));border:1px solid var(--border);border-radius:12px;width:100%;max-width:560px;max-height:90vh;overflow:auto;padding:20px;';
+  box.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:12px;width:100%;max-width:560px;max-height:90vh;overflow:auto;padding:20px;';
   ov.appendChild(box);
   var files = [];
   var open = TX.filter(function(t){ return t.status !== 'closed'; });
