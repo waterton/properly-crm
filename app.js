@@ -1021,7 +1021,7 @@ function _pollRefreshCurrent(ok){
     else if(curPage==='deadlines') rdl();
     else if(curPage==='briefing') rb();
     else if(curPage==='tc') renderTC();
-    else if(curPage==='drips'){ renderDrips(); }
+    else if(curPage==='drips'){ renderDrips(); dvLoadHealth().then(function(){ if(curPage==='drips') renderDrips(); }); }   // re-read the check's status too
   }
 }
 function subscribeRealtime(){
@@ -11881,7 +11881,14 @@ function dvProblems(){
   }
   (H.problems||[]).forEach(function(p){ out.push({level:'amber', html:dvEsc(p), btn:''}); });
   var activeDue=ENR.some(function(e){ return e.status==='active'; });
-  if(activeDue && SCTRL && SCTRL.master && SCTRL.drips && (!H.at || Date.now()-Date.parse(H.at) > 50*60000)){
+  var stale = activeDue && SCTRL && SCTRL.master && SCTRL.drips && (!H.at || Date.now()-Date.parse(H.at) > 50*60000);
+  // Before warning, re-read the status once (at most once a minute) in case what we have is just old.
+  if(stale && (!window._dvHealthRecheck || Date.now()-window._dvHealthRecheck > 60000)){
+    window._dvHealthRecheck = Date.now();
+    dvLoadHealth().then(function(){ if(curPage==='drips') renderDrips(); });
+    stale = false;
+  }
+  if(stale){
     out.push({level:'amber', html:'<b>The automatic check hasn’t run'+(H.at?' since '+dvWhen(H.at,true):' yet')+'.</b> It should run every 15 minutes from cron-job.org (calling /api/run-drips). Until it runs, nothing sends and replies aren’t picked up.', btn:'<button class="btn btn-g" onclick="dvRunNow(this)">Run it now</button>'});
   }
   return out;
