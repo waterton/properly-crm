@@ -11979,8 +11979,12 @@ function dvAnnivCardHtml(){
   var next=dvAnnivUpcoming(60)[0];
   var times=['07:00','08:00','09:00','10:00','11:00','12:00','13:00','15:00','17:00']; if(times.indexOf(A.time)<0) times.push(A.time);
   var tl=DMSG.filter(function(x){ return x.html; });
+  if(!DV.annivOpen){
+    return '<div class="dv-crow" style="margin-bottom:14px;" onclick="DV.annivOpen=true;renderDrips()"><div class="n">Closing anniversary <span class="dv-muted" style="font-weight:400;">(automatic, every year)</span></div>'
+      +'<span class="dv-pill '+(A.on&&m?'dv-green':'dv-gray')+'">'+(A.on&&m?'ON':'OFF')+'</span><div class="m">'+withDate+' with a closing date</div><div class="m">'+(next?'next: '+dvEsc(fn(next.c))+' '+dvWhen(dvMtnMs(next.ds,'12:00')):'none in the next 60 days')+'</div><div class="chev">›</div></div>';
+  }
   return '<div class="card" style="padding:16px 20px;margin-bottom:16px;">'
-    +'<div class="dv-row dv-between dv-wrap" style="gap:12px;"><div><div style="font-size:18px;font-weight:700;">Closing anniversary <span class="dv-muted" style="font-weight:400;">(automatic, every year)</span></div>'
+    +'<div class="dv-row dv-between dv-wrap" style="gap:12px;"><div><div style="font-size:18px;font-weight:700;">Closing anniversary <span class="dv-muted" style="font-weight:400;">(automatic, every year)</span> <span class="dv-link" style="font-size:14px;font-weight:400;" onclick="DV.annivOpen=false;renderDrips()">Collapse</span></div>'
     +'<div class="dv-muted" style="margin-top:2px;">Emails a client every year on their Closing Date. '+withDate+' contact'+(withDate===1?' has':'s have')+' a closing date'+(next?' · next: <b style="color:var(--text);">'+dvEsc(fn(next.c))+'</b> on '+dvWhen(dvMtnMs(next.ds,'12:00'))+' ('+next.years+' yr)':'')+'.</div></div>'
     +'<div class="dv-row" style="gap:10px;align-items:center;">'+(A.on?'<b style="color:var(--lead);">On</b>':'<span class="dv-muted">Off</span>')+dvSw(!!A.on,'dvAnnivSet(\'on\',this.checked)')+'</div></div>'
     +'<div class="dv-row dv-wrap" style="gap:14px;margin-top:12px;align-items:center;">'
@@ -12031,23 +12035,97 @@ function dvRunNow(btn, sendNowId){
 }
 
 // ===================== CAMPAIGN LIST =====================
+function dvIsArch(c){ return !!(c && c.rules && c.rules.archived); }
+var DV_SORTS=[['live','Live first'],['name','Name A–Z'],['newest','Newest'],['oldest','Oldest'],['recent','Most recent send'],['enrolled','Most enrolled']];
+function dvListPrefs(){
+  if(DV.sort==null){ try{ DV.sort=localStorage.getItem('crm_dv_sort')||'live'; }catch(e){ DV.sort='live'; } }
+  if(DV.cf==null) DV.cf='all';
+  if(DV.cq==null) DV.cq='';
+}
+function dvLastSend(cid){ var t=0; SENDLOG.forEach(function(l){ if(String(l.campaignId)===String(cid) && l.kind==='email' && l.status==='sent'){ var x=Date.parse(l.sentAt||l.created_at); if(x>t) t=x; } }); return t; }
+function dvNextSend(cid){ var t=0; ENR.forEach(function(e){ if(String(e.campaignId)===String(cid) && e.status==='active' && e.nextSendAt){ var x=Date.parse(e.nextSendAt); if(!t||x<t) t=x; } }); return t; }
+function dvCampMatches(c, q){
+  if(!q) return true;
+  var hay=[c.name||''];
+  dripSteps(c).forEach(function(st){ var m=st.type==='email'?dvMsg(st.messageId):null; if(m) hay.push(m.subject||'', m.subject_es||'', m.name||''); });
+  return hay.join(' ').toLowerCase().indexOf(q)!==-1;
+}
 function dvListHtml(){
-  var h='<div class="dv-row dv-between" style="margin:4px 0 16px;"><div class="dv-muted">Each campaign is a series of emails and reminders. You add people by hand; nothing enrolls on its own.</div><button class="btn btn-p" onclick="dvNewCamp()">+ New campaign</button></div>';
+  dvListPrefs();
+  var h='<div class="dv-row dv-between dv-wrap" style="margin:4px 0 14px;gap:10px;"><div class="dv-muted">Each campaign is a series of emails and reminders. You add people by hand; nothing enrolls on its own.</div><button class="btn btn-p" onclick="dvNewCamp()">+ New campaign</button></div>';
   h+=dvAnnivCardHtml();
   if(!CAMP.length) return h+'<div class="card" style="padding:40px;text-align:center;"><div style="font-size:18px;font-weight:700;">No campaigns yet</div><div class="dv-muted" style="margin:6px 0 16px;">Create one, drop in your designed emails, then add contacts.</div><button class="btn btn-p" onclick="dvNewCamp()">+ New campaign</button></div>';
-  h+='<div class="dv-grid">';
-  CAMP.slice().sort(function(a,b){ return (b.live?1:0)-(a.live?1:0) || String(a.name).localeCompare(String(b.name)); }).forEach(function(c){
-    var st=dripSteps(c), em=st.filter(function(s){ return s.type==='email'; });
-    var missing=em.filter(function(s){ var m=dvMsg(s.messageId); return !m||!m.html; }).length;
-    var noES=em.filter(function(s){ var m=dvMsg(s.messageId); return m&&m.html&&!m.html_es; }).length;
-    var S=dvStats(c.id), act=dvEnrolled(c.id).filter(function(e){ return e.status==='active'; }).length;
-    h+='<div class="dv-ccard" onclick="dvGo(\'camp\','+c.id+')"><div class="dv-row dv-between"><div style="font-size:18px;font-weight:700;">'+dvEsc(c.name)+'</div><span class="dv-pill '+(c.live?'dv-green':'dv-gray')+'">'+(c.live?'LIVE':'DRAFT')+'</span></div>'
-      +'<div class="dv-muted" style="margin-top:6px;">'+em.length+' email'+(em.length===1?'':'s')+' · '+(st.length-em.length)+' reminder'+(st.length-em.length===1?'':'s')+'</div>'
-      +(missing?'<div style="margin-top:8px;color:var(--warn);font-size:14px;font-weight:600;">'+missing+' email'+(missing>1?'s need':' needs')+' a design</div>':'')
-      +(noES?'<div style="margin-top:6px;color:var(--text3);font-size:13px;">'+noES+' email'+(noES>1?'s have':' has')+' no Spanish version yet</div>':'')
-      +'<div class="dv-stat"><div><b>'+act+'</b><span>Active</span></div><div><b>'+S.sent+'</b><span>Sent</span></div><div><b>'+dvPct(S.clicked,S.sent)+'</b><span>Clicked</span></div><div><b>'+S.replied+'</b><span>Replied</span></div></div></div>';
+  var nArch=CAMP.filter(dvIsArch).length;
+  h+='<div class="dv-row dv-wrap" style="gap:10px;margin-bottom:10px;align-items:center;">'
+    +'<input class="fi" id="dvCampQ" placeholder="Search campaigns (name or email subject)…" value="'+dvEsc(DV.cq)+'" oninput="DV.cq=this.value;dvRenderCampRows()" style="flex:1;min-width:220px;">'
+    +'<div class="dv-seg">'+[['all','All'],['live','Live'],['draft','Draft'],['arch','Archived'+(nArch?' ('+nArch+')':'')]].map(function(f){ return '<div class="'+(DV.cf===f[0]?'on':'')+'" onclick="DV.cf=\''+f[0]+'\';renderDrips()">'+f[1]+'</div>'; }).join('')+'</div>'
+    +'<select class="dv-sel" onchange="dvSetSort(this.value)">'+DV_SORTS.map(function(o){ return '<option value="'+o[0]+'"'+(DV.sort===o[0]?' selected':'')+'>Sort: '+o[1]+'</option>'; }).join('')+'</select></div>';
+  h+='<div id="dvCampRows">'+dvCampRowsHtml()+'</div>';
+  return h;
+}
+function dvSetSort(v){ DV.sort=v; try{ localStorage.setItem('crm_dv_sort', v); }catch(e){} dvRenderCampRows(); }
+function dvRenderCampRows(){ var el=ge('dvCampRows'); if(el) el.innerHTML=dvCampRowsHtml(); }
+function dvCampRowsHtml(){
+  dvListPrefs();
+  var q=String(DV.cq||'').trim().toLowerCase();
+  var list=CAMP.filter(function(c){
+    var arch=dvIsArch(c);
+    if(DV.cf==='arch' && !arch) return false;
+    if(DV.cf==='live' && (!c.live || arch)) return false;
+    if(DV.cf==='draft' && (c.live || arch)) return false;
+    if(DV.cf==='all' && arch && !q) return false;     // archived stay out of "All" unless you search
+    return dvCampMatches(c, q);
   });
-  return h+'</div>';
+  var name=function(a,b){ return String(a.name||'').localeCompare(String(b.name||'')); };
+  var created=function(c){ return Date.parse(c.created_at||'')||+c.id||0; };
+  var sorters={
+    live:function(a,b){ return (dvIsArch(a)?1:0)-(dvIsArch(b)?1:0) || (b.live?1:0)-(a.live?1:0) || name(a,b); },
+    name:name,
+    newest:function(a,b){ return created(b)-created(a); },
+    oldest:function(a,b){ return created(a)-created(b); },
+    recent:function(a,b){ return dvLastSend(b.id)-dvLastSend(a.id) || name(a,b); },
+    enrolled:function(a,b){ return dvEnrolled(b.id).length-dvEnrolled(a.id).length || name(a,b); }
+  };
+  list.sort(sorters[DV.sort]||sorters.live);
+  if(!list.length) return '<div class="card" style="padding:26px;text-align:center;"><div class="dv-muted">'+(q?'No campaigns match “'+dvEsc(DV.cq)+'”.':(DV.cf==='arch'?'No archived campaigns.':'No campaigns here.'))+'</div></div>';
+  return '<div class="dv-clist">'+list.map(function(c){
+    var arch=dvIsArch(c), st=dripSteps(c), em=st.filter(function(x){ return x.type==='email'; });
+    var missing=em.filter(function(x){ var m=dvMsg(x.messageId); return !m||!m.html; }).length;
+    var enr=dvEnrolled(c.id).length, next=dvNextSend(c.id), last=dvLastSend(c.id);
+    var when = next ? 'next send '+dvWhen(new Date(next).toISOString()) : (last ? 'last sent '+dvWhen(new Date(last).toISOString()) : 'nothing sent yet');
+    var pill = arch ? '<span class="dv-pill dv-gray">ARCHIVED</span>' : '<span class="dv-pill '+(c.live?'dv-green':'dv-gray')+'">'+(c.live?'LIVE':'DRAFT')+'</span>';
+    return '<div class="dv-crow'+(arch?' arch':'')+'" onclick="dvGo(\'camp\','+c.id+')">'
+      +'<div class="n">'+dvEsc(c.name)+(missing?' <span class="w">'+missing+' email'+(missing>1?'s need':' needs')+' a design</span>':'')+'</div>'
+      +pill+'<div class="m">'+enr+' enrolled · '+em.length+' email'+(em.length===1?'':'s')+'</div><div class="m">'+when+'</div><div class="chev">›</div></div>';
+  }).join('')+'</div>';
+}
+// Archive (b): switches it to Draft so nothing sends; anyone still scheduled waits until it's unarchived and set Live.
+function dvArchiveCamp(id, on){
+  var c=dvCamp(id); if(!c) return;
+  if(on){
+    var waiting=dvEnrolled(id).filter(function(e){ return e.status==='active' && e.nextSendAt; }).length;
+    if(!confirm('Archive “'+c.name+'”?'+(waiting?'\n\n'+waiting+' '+(waiting===1?'person is':'people are')+' still scheduled. Archiving switches the campaign to Draft, so nothing more sends; they wait until you unarchive it and set it Live again.':'')+'\n\nIts history is kept, and you can still find it under Archived or by searching.')) return;
+    c.live=false; c.active=false;
+  }
+  var r=dripRules(c); r.archived=!!on; r.archivedAt=on?nowISO():null; c.rules=r;
+  dvSaveCamp(c); renderDrips(); dvToast(on?'Archived — find it under Archived or by searching':'Unarchived — it’s a Draft; set it Live when ready');
+}
+// Duplicate: a new Draft with copies of the emails, the steps and the rules — no people, no history, no end date.
+function dvDupCamp(id){
+  var c=dvCamp(id); if(!c) return;
+  var nm=prompt('Name for the copy:', c.name+' (copy)'); if(nm===null) return; nm=String(nm).trim()||(c.name+' (copy)');
+  var base=Date.now(), n=0;
+  var steps=dripSteps(c).map(function(st){
+    var s2=JSON.parse(JSON.stringify(st));
+    if(st.type==='email' && st.messageId!=null){
+      var m=dvMsg(st.messageId);
+      if(m){ var mc=JSON.parse(JSON.stringify(m)); mc.id=base+(++n); mc.name=(m.name||'Email')+' — '+nm; mc.created_at=nowISO(); mc.updated_at=nowISO(); DMSG.unshift(mc); dripSave('drip_messages',[mc]); s2.messageId=mc.id; }
+    }
+    return s2;
+  });
+  var r=JSON.parse(JSON.stringify(dripRules(c))); r.endDate=null; r.archived=false; r.archivedAt=null;
+  var copy={ id:base+(++n)+1000, name:nm, live:false, active:false, trigger:'', rules:r, steps:steps, created_at:nowISO() };
+  CAMP.push(copy); dvSaveCamp(copy); dvGo('camp', copy.id); dvToast('Copy created as a Draft — the emails are copies too, so edits won’t change the original');
 }
 function dvNewCamp(){
   dvModal('New campaign','<div class="fg"><label class="fl">Campaign name</label><input class="fi" id="dvNcName" placeholder="New buyer nurture"></div><div class="dv-note">It starts as a Draft with one empty email and the standard rules (stop on reply, pause when you email them, skip weekends, 7:00 am). Add your designs, send yourself a test, then switch it to Live.</div>',
@@ -12067,8 +12145,11 @@ function dvCampHtml(c){
   var h='<span class="dv-back" onclick="dvGo(\'list\')">‹ All campaigns</span>'
     +'<div class="card" style="padding:18px;"><div class="dv-row dv-between dv-wrap" style="gap:14px;"><div><div class="dv-row" style="gap:8px;"><div style="font-size:22px;font-weight:700;">'+dvEsc(c.name)+'</div><span class="dv-link" style="font-size:14px;" onclick="dvRenameCamp('+c.id+')">Rename</span></div>'
     +'<div class="dv-muted" style="margin-top:4px;">Sends from <b style="color:var(--text);">'+dvEsc(sender)+'</b> · '+(r.weekends?'weekdays':'every day')+' at '+dvTimeLbl(r.time)+' Mountain'+(r.dailyCap?' · <b style="color:var(--text);">max '+r.dailyCap+'/day</b>':'')+(r.endDate?' · <b style="color:var(--text);">stops '+dvWhen(dvMtnMs(r.endDate,'12:00'))+'</b>':'')+'</div></div>'
-    +'<div class="dv-row"><div class="dv-seg"><div class="'+(!c.live?'on':'')+'" onclick="dvSetLive('+c.id+',false)">Draft</div><div class="'+(c.live?'on':'')+'" onclick="dvSetLive('+c.id+',true)">Live</div></div></div></div>'
-    +'<div class="dv-note" style="margin-top:14px;">'+(c.live?'<b style="color:var(--lead);">Live:</b> enrolled contacts get these on schedule. See exactly what’s going out in the <span class="dv-link" onclick="dvGo(\'outbox\')">Outbox</span>.':'<b>Draft:</b> nothing sends. Add your designs, send yourself a test from each email, then switch to Live.')+'</div></div>'
+    +'<div class="dv-row dv-wrap" style="gap:12px;align-items:center;"><span class="dv-link" style="font-size:14px;" onclick="dvDupCamp('+c.id+')">Duplicate</span>'
+    +(dvIsArch(c)?'<span class="dv-pill dv-gray">ARCHIVED</span><button class="btn btn-g" onclick="dvArchiveCamp('+c.id+',false)">Unarchive</button>'
+      :'<span class="dv-link" style="font-size:14px;" onclick="dvArchiveCamp('+c.id+',true)">Archive</span><div class="dv-seg"><div class="'+(!c.live?'on':'')+'" onclick="dvSetLive('+c.id+',false)">Draft</div><div class="'+(c.live?'on':'')+'" onclick="dvSetLive('+c.id+',true)">Live</div></div>')
+    +'</div></div>'
+    +'<div class="dv-note" style="margin-top:14px;">'+(dvIsArch(c)?'<b>Archived:</b> hidden from the main list and nothing sends. Its history is kept. Unarchive it to use it again, or Duplicate it for a new occasion.':c.live?'<b style="color:var(--lead);">Live:</b> enrolled contacts get these on schedule. See exactly what’s going out in the <span class="dv-link" onclick="dvGo(\'outbox\')">Outbox</span>.':'<b>Draft:</b> nothing sends. Add your designs, send yourself a test from each email, then switch to Live.')+'</div></div>'
     +'<div class="dv-tabs"><div class="dv-tab'+(DV.tab==='steps'?' on':'')+'" onclick="DV.tab=\'steps\';renderDrips()">Steps ('+dripSteps(c).length+')</div><div class="dv-tab'+(DV.tab==='people'?' on':'')+'" onclick="DV.tab=\'people\';renderDrips()">Enrolled ('+people.length+')</div><div class="dv-tab'+(DV.tab==='rules'?' on':'')+'" onclick="DV.tab=\'rules\';renderDrips()">Rules</div>'
     +'<div style="flex:1"></div><span class="dv-link" style="align-self:center;font-size:14px;color:var(--danger);" onclick="dvDeleteCamp('+c.id+')">Delete campaign</span></div>';
   return h + (DV.tab==='people' ? dvPeopleHtml(c) : DV.tab==='rules' ? dvRulesHtml(c) : dvStepsHtml(c));
@@ -12088,6 +12169,7 @@ function dvDeleteCamp(id){
 }
 function dvSetLive(id, live){
   var c=dvCamp(id);
+  if(live && dvIsArch(c)){ alert('This campaign is archived. Unarchive it first.'); return; }
   if(live){
     var st=dripSteps(c);
     if(!st.length){ alert('Add at least one step first.'); return; }
@@ -13073,7 +13155,7 @@ function mtgCancel(id, cid){
 // The app runs inside one closure, so the inline onclick="..." handlers in the drip screens can't
 // see these functions unless they're put on window.
 window.DV = DV;
-Object.assign(window, {ge:ge, dvAnnivSet:dvAnnivSet, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPacePreview:dvAddPacePreview, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTargets:dvAddTargets, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvGroupStarts:dvGroupStarts, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgTeamCals:mtgTeamCals, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
+Object.assign(window, {ge:ge, dvArchiveCamp:dvArchiveCamp, dvDupCamp:dvDupCamp, dvSetSort:dvSetSort, dvRenderCampRows:dvRenderCampRows, dvAnnivSet:dvAnnivSet, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPacePreview:dvAddPacePreview, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTargets:dvAddTargets, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvGroupStarts:dvGroupStarts, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgTeamCals:mtgTeamCals, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
 // ===================== END DRIP CAMPAIGNS =====================
 
 
