@@ -416,7 +416,10 @@ function computeTxIntelEmail(tx, docs, fmtDate) {
 
 function computeEmailPriorities(transactions, deadlines, followups, notes, contactMap, fullName, fmtDate, daysDiff, extraItems) {
   const items = [];
-  const active = transactions.filter(t => (t.status || 'active') !== 'closed');
+  // Only deals under contract (contract date set, or client at Under Contract) — pre-contract
+  // transactions for leads have no dates yet and shouldn't raise warnings.
+  const active = transactions.filter(t => (t.status || 'active') !== 'closed' && (String(t.contractDate || '').trim()
+    || t.contactId == null || !contactMap[t.contactId] || contactMap[t.contactId].stage === 'Under Contract'));
   const txById = {}; transactions.forEach(t => { txById[String(t.id)] = t; });
   const who = (tx) => (tx && tx.address) ? tx.address : fullName(contactMap[tx && tx.contactId]);
   // Resolve a name via contact, else the deal's transaction (its contact or address) - avoids "Unknown".

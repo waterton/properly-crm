@@ -2734,7 +2734,7 @@ function rdl(){
 
   var _closingAliases=['Closing Date','Closing / Settlement Date'];
   function _dlSameSlot(a,b){ return a===b || (_closingAliases.indexOf(a)>=0 && _closingAliases.indexOf(b)>=0); }
-  TX.filter(function(t){return t.status!=='closed';}).forEach(function(tx){
+  TX.filter(txTracked).forEach(function(tx){
     if(filterContact && String(tx.contactId)!==String(filterContact)) return;
     REPC_DEADLINES.forEach(function(dl){
       // Don't nag about a missing deadline the deal doesn't need: no bank loan (cash/seller) or the
@@ -3683,7 +3683,7 @@ function migrateAppraisalSteps(){
 }
 // Build/refresh the generated tasks for one deal (or all active deals when tx omitted).
 function materializeWorkflowTasks(txArg){
-  var list = txArg ? [txArg] : TX.filter(function(t){ return t.status!=='closed'; });
+  var list = txArg ? [txArg] : TX.filter(txTracked);
   var changed = false;
   // Retire generated deadlines whose step no longer exists in the template (e.g. the removed
   // "Appraisal completed & loan approved" task). Orphaned stepKey deadlines would otherwise linger.
@@ -3701,7 +3701,7 @@ function materializeWorkflowTasks(txArg){
     }
   })();
   list.forEach(function(tx){
-    if(!tx || tx.status==='closed') return;
+    if(!tx || tx.status==='closed' || !txTracked(tx)) return;   // no checklist until it's under contract
     var tmpl = tcTemplateFor(tx);
     tmpl.forEach(function(phase){
       (phase.steps||[]).forEach(function(step){
@@ -3782,8 +3782,19 @@ function deleteTX(id){
   });
 }
 function initTC(){ renderTC(); updateNbTC(); }
+// A deal is "tracked" (main Transactions list, deadline checklist, missing-date warnings, priorities)
+// once it's under contract: the client is at Under Contract or the deal has a contract date. Deals
+// without a contract linked to a contact stay in the system as "pre-contract" (filters: Pre-contract,
+// New Lead) and get no deadlines until they go under contract.
+function txTracked(t){
+  if(!t || t.status==='closed') return false;
+  if(String(t.contractDate||'').trim()) return true;
+  if(t.contactId==null) return true;                 // a deal entered by hand with no client: show it
+  var c=gc(t.contactId);
+  return !c || c.stage==='Under Contract';
+}
 function updateNbTC(){
-  var active = TX.filter(function(t){ return t.status !== 'closed'; }).length;
+  var active = TX.filter(txTracked).length;
   var el = ge('nbTC'); if(el) el.textContent = active;
 }
 
@@ -4126,7 +4137,7 @@ function renderRiskReview(tx){
 // day. Higher score = more urgent. Feeds the Briefing tab and the morning email.
 function computePriorities(){
   var items = [];
-  var activeTx = TX.filter(function(t){ return t.status!=='closed'; });
+  var activeTx = TX.filter(txTracked);
   var txById = {}; activeTx.forEach(function(t){ txById[String(t.id)] = t; });
   function who(tx, c){ return (tx && tx.address) ? tx.address : (c ? fn(c) : 'Transaction'); }
 
@@ -4233,15 +4244,18 @@ function renderBriefingPriorities(){
 function renderTC(){
   var grid = ge('tcGrid');
   grid.innerHTML = '';
-  var list = tcFilter === 'all' ? TX.filter(function(t){ return t.status !== 'closed'; })
+  var list = tcFilter === 'all' ? TX.filter(txTracked)
+    : tcFilter === 'precontract' ? TX.filter(function(t){ return t.status !== 'closed' && !txTracked(t); })
     : tcFilter === 'closed' ? TX.filter(function(t){ return t.status === 'closed'; })
     // New Lead: open transactions whose contact is at the New Lead stage of the pipeline
     : tcFilter === 'newlead' ? TX.filter(function(t){ var c=gc(t.contactId); return t.status !== 'closed' && c && c.stage === 'New Lead'; })
     : tcFilter === 'closing' ? TX.filter(txClosingSoon)
-    : TX.filter(function(t){ return t.type === tcFilter && t.status !== 'closed'; });
+    : TX.filter(function(t){ return t.type === tcFilter && txTracked(t); });
 
   if(!list.length){
-    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">No transactions yet. Click <b>+ New Transaction</b> to get started.</div>';
+    var pre = TX.filter(function(t){ return t.status !== 'closed' && !txTracked(t); }).length;
+    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">'+(tcFilter==='precontract' ? 'No pre-contract transactions.'
+      : (tcFilter==='all' && pre ? 'No deals under contract right now. '+pre+' pre-contract transaction'+(pre===1?' is':'s are')+' under <b>Pre-contract</b>.' : 'No transactions yet. Click <b>+ New Transaction</b> to get started.'))+'</div>';
     return;
   }
 
