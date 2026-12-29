@@ -825,6 +825,31 @@ function saveContact(c){ sv(); if(supaReady) dbSave('contacts', [c]); }
 function saveNote(n){ sv(); if(supaReady) dbSave('notes', [n]); }
 function logActivity(contactId,type){A.unshift({contactId:contactId,type:type,date:new Date().toISOString()});if(A.length>30)A=A.slice(0,30);sv();}
 function saveFU(f){ sv(); if(supaReady) dbSave('followups', [f]); }
+// ---- When a deal closes ----
+// 1) The closing date goes on the contact (Closing Date) — used for the yearly anniversary email.
+// 2) A follow-up for the whole team: send the client a photo, 30 days after closing.
+var PHOTO30_LABEL = 'a photo — 30 days since closing';
+function txIsPhoto30(f, txId){ return String(f.transactionId)===String(txId) && String(f.label||'').indexOf(PHOTO30_LABEL)!==-1; }
+function txOnClosed(t, cdate){
+  var c = t.contactId!=null ? gc(t.contactId) : null;
+  if(c){
+    var cur = String(c.closeDate||'').slice(0,10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(cur) || cdate >= cur){ c.closeDate = cdate; updateContact(c); }
+  }
+  if(F.some(function(f){ return txIsPhoto30(f, t.id); })) return;     // already made for this deal
+  var due = dvAddDays(cdate, 30), today = dvToday(); if(due < today) due = today;
+  var f = { id: Date.now()*1000+Math.floor(Math.random()*1000), contactId: c ? c.id : null, transactionId: t.id,
+    label: 'Send '+(c ? fn(c) : 'the client')+' '+PHOTO30_LABEL, date: due, pri: 'warn', done: false, assignedTo: null,
+    notes: 'Closed '+fd(cdate)+(t.address ? ' · '+t.address : '') };
+  F.push(f); saveFU(f);
+}
+function txOnReopened(t){
+  var gone = F.filter(function(f){ return txIsPhoto30(f, t.id) && !f.done; });
+  if(!gone.length) return;
+  F = F.filter(function(f){ return gone.indexOf(f)===-1; });
+  gone.forEach(function(f){ if(supaReady) dbDeleteBy('followups','id',f.id); });
+  sv();
+}
 function saveDL(d){ sv(); if(supaReady) dbSave('deadlines', [d]); }
 // ---- Investments (rental/investment property tracking) ----
 function saveInvHoa(x){ sv(); if(supaReady) dbSave('inv_hoa', [x]); }
@@ -5194,8 +5219,29 @@ function openTCDetail(id){
   (function(txId){ stBtn.addEventListener('click', function(){
     var t = TX.find(function(x){ return x.id===txId; });
     if(!t) return;
-    t.status = (t.status==='closed') ? 'active' : 'closed';
-    saveTX(t);
+    if(t.status!=='closed'){
+      // Closing: make sure we have a closing date (it drives the anniversary email + 30-day photo reminder).
+      var cdate = String(t.closingDate||'').slice(0,10);
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(cdate)){
+        var todayMt = dvToday();
+        if(confirm('This transaction has no closing date. Use today ('+fd(todayMt)+') as the closing date?')) cdate = todayMt;
+        else {
+          var typed = prompt('Enter the closing date (YYYY-MM-DD), or Cancel to leave the deal open:', todayMt);
+          if(typed===null) return;
+          typed = String(typed).trim();
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(typed) || isNaN(Date.parse(typed+'T12:00:00Z'))){ alert('That date wasn’t recognized (use YYYY-MM-DD). The deal is still open.'); return; }
+          cdate = typed;
+        }
+        t.closingDate = cdate;
+      }
+      t.status = 'closed';
+      saveTX(t);
+      txOnClosed(t, cdate);
+    } else {
+      t.status = 'active';
+      saveTX(t);
+      txOnReopened(t);
+    }
     // Keep the Pipeline in step with the transaction. Only move the client to Closed once
     // they have no other open deals - otherwise an active transaction would vanish from the board.
     if(t.contactId){
@@ -11901,12 +11947,70 @@ function dvHealthHtml(){
   return p.map(function(x){ return '<div class="dv-banner '+x.level+'"><div style="flex:1;min-width:240px;">'+x.html+'</div>'+x.btn+'</div>'; }).join('');
 }
 function dvOpenSendingControls(){ sp('dashboard'); setTimeout(function(){ var s=ge('sendingControlsSection'); if(s&&s.scrollIntoView) s.scrollIntoView({behavior:'smooth'}); },200); }
+// ===================== CLOSING ANNIVERSARY (automatic, yearly) =====================
+// settings.anniversary = { on, messageId, time }. The sending job (api/run-drips.js) emails the chosen
+// template every year on the contact's Closing Date (1+ years after closing).
+var DV_ANNIV = { on:false, messageId:null, time:'09:00' };
+function dvAnnivDate(v){
+  var t=String(v||'').trim(), m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if(m) return m[1]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[3]).slice(-2);
+  m=t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if(m) return m[3]+'-'+('0'+m[1]).slice(-2)+'-'+('0'+m[2]).slice(-2);
+  return null;
+}
+// Anniversaries in the next `days` days (today included): [{c, ds, years}]
+function dvAnnivUpcoming(days){
+  var out=[], today=dvToday();
+  for(var i=0;i<days;i++){
+    var ds=dvAddDays(today,i), y=+ds.slice(0,4), md=ds.slice(5), leap=(y%4===0&&y%100!==0)||y%400===0;
+    C.forEach(function(c){
+      var d=dvAnnivDate(c.closeDate); if(!d || +d.slice(0,4)>=y) return;
+      var cmd=d.slice(5); if(cmd==='02-29' && !leap) cmd='02-28';
+      if(cmd!==md) return;
+      if(!c.email && !(Array.isArray(c.emails)&&c.emails.length)) return;
+      if(dvIsUnsub(c.id)) return;
+      out.push({ c:c, ds:ds, years:y-(+d.slice(0,4)) });
+    });
+  }
+  return out;
+}
+function dvAnnivCardHtml(){
+  var A=DV_ANNIV, m=A.messageId!=null?dvMsg(A.messageId):null;
+  var withDate=C.filter(function(c){ return !!dvAnnivDate(c.closeDate); }).length;
+  var next=dvAnnivUpcoming(60)[0];
+  var times=['07:00','08:00','09:00','10:00','11:00','12:00','13:00','15:00','17:00']; if(times.indexOf(A.time)<0) times.push(A.time);
+  var tl=DMSG.filter(function(x){ return x.html; });
+  return '<div class="card" style="padding:16px 20px;margin-bottom:16px;">'
+    +'<div class="dv-row dv-between dv-wrap" style="gap:12px;"><div><div style="font-size:18px;font-weight:700;">Closing anniversary <span class="dv-muted" style="font-weight:400;">(automatic, every year)</span></div>'
+    +'<div class="dv-muted" style="margin-top:2px;">Emails a client every year on their Closing Date. '+withDate+' contact'+(withDate===1?' has':'s have')+' a closing date'+(next?' · next: <b style="color:var(--text);">'+dvEsc(fn(next.c))+'</b> on '+dvWhen(dvMtnMs(next.ds,'12:00'))+' ('+next.years+' yr)':'')+'.</div></div>'
+    +'<div class="dv-row" style="gap:10px;align-items:center;">'+(A.on?'<b style="color:var(--lead);">On</b>':'<span class="dv-muted">Off</span>')+dvSw(!!A.on,'dvAnnivSet(\'on\',this.checked)')+'</div></div>'
+    +'<div class="dv-row dv-wrap" style="gap:14px;margin-top:12px;align-items:center;">'
+    +'<label class="dv-muted">Email <select class="dv-sel" onchange="dvAnnivSet(\'messageId\',this.value||null)"><option value="">Choose a template…</option>'+tl.map(function(x){ return '<option value="'+x.id+'"'+(String(x.id)===String(A.messageId)?' selected':'')+'>'+dvEsc(x.name||x.subject||'Untitled')+(x.html_es?' (EN + ES)':' (English only)')+'</option>'; }).join('')+'</select></label>'
+    +'<label class="dv-muted">Send at <select class="dv-sel" onchange="dvAnnivSet(\'time\',this.value)">'+times.sort().map(function(t){ return '<option value="'+t+'"'+(t===A.time?' selected':'')+'>'+dvTimeLbl(t)+'</option>'; }).join('')+'</select> Mountain</label>'
+    +(m?'<span class="dv-link" onclick="dvEditTemplate('+m.id+')">Edit this email</span>':'')
+    +'</div>'
+    +(A.on && !m?'<div class="dv-note" style="margin-top:10px;color:var(--warn);">Choose the email to send — nothing goes out until you do.</div>':'')
+    +'</div>';
+}
+async function dvAnnivSet(k, v){
+  var next=Object.assign({}, DV_ANNIV); next[k]=v;
+  if(k==='on' && v && next.messageId==null){ alert('Choose the anniversary email first, then switch it on.'); renderDrips(); return; }
+  if(!supaReady){ alert('Not connected to the database.'); return; }
+  try{
+    var headers=await getAuthHeaders({'Prefer':'resolution=merge-duplicates'});
+    var r=await fetch(SUPA_URL+'/rest/v1/settings',{ method:'POST', headers:headers, body:JSON.stringify({ key:'anniversary', value:next }) });
+    if(!r.ok){ alert('Save failed: '+(await r.text())); renderDrips(); return; }
+    DV_ANNIV=next; renderDrips(); dvToast(k==='on' ? (v?'Anniversary emails are on':'Anniversary emails are off') : 'Saved');
+  }catch(e){ alert('Save failed: '+e.message); renderDrips(); }
+}
 async function dvLoadHealth(){
   if(!supaReady) return;
   try{
     var h=await getAuthHeaders();
-    var r=await fetch(SUPA_URL+'/rest/v1/settings?key=eq.drip_health&select=value',{headers:h, cache:'no-store'});
-    var j=await r.json(); DRIP_HEALTH=(Array.isArray(j)&&j[0])?j[0].value:null;
+    var r=await fetch(SUPA_URL+'/rest/v1/settings?key=in.(drip_health,anniversary)&select=key,value',{headers:h, cache:'no-store'});
+    var j=await r.json(); j=Array.isArray(j)?j:[];
+    var hRow=j.find(function(x){ return x.key==='drip_health'; }), aRow=j.find(function(x){ return x.key==='anniversary'; });
+    DRIP_HEALTH=hRow?hRow.value:null;
+    DV_ANNIV=Object.assign({ on:false, messageId:null, time:'09:00' }, (aRow&&aRow.value)||{});
   }catch(e){}
 }
 function dvRunNow(btn, sendNowId){
@@ -11929,6 +12033,7 @@ function dvRunNow(btn, sendNowId){
 // ===================== CAMPAIGN LIST =====================
 function dvListHtml(){
   var h='<div class="dv-row dv-between" style="margin:4px 0 16px;"><div class="dv-muted">Each campaign is a series of emails and reminders. You add people by hand; nothing enrolls on its own.</div><button class="btn btn-p" onclick="dvNewCamp()">+ New campaign</button></div>';
+  h+=dvAnnivCardHtml();
   if(!CAMP.length) return h+'<div class="card" style="padding:40px;text-align:center;"><div style="font-size:18px;font-weight:700;">No campaigns yet</div><div class="dv-muted" style="margin:6px 0 16px;">Create one, drop in your designed emails, then add contacts.</div><button class="btn btn-p" onclick="dvNewCamp()">+ New campaign</button></div>';
   h+='<div class="dv-grid">';
   CAMP.slice().sort(function(a,b){ return (b.live?1:0)-(a.live?1:0) || String(a.name).localeCompare(String(b.name)); }).forEach(function(c){
@@ -12490,6 +12595,10 @@ function dvOutboxHtml(){
   h+= sentToday.length ? '<div class="dv-obx"><div style="flex:1;"><b style="color:'+(bad.length?'var(--danger)':'var(--lead)')+';">'+(bad.length?'⚠ ':'✓ ')+ok.length+' sent, '+bad.length+' failed</b><div class="dv-muted">'+ok.slice(0,5).map(function(l){ var ct=gc(l.contactId); return dvEsc(ct?fn(ct):l.to); }).join(', ')+(ok.length>5?' + '+(ok.length-5)+' more':'')+(bad.length?' · Failed: '+bad.slice(0,3).map(function(l){ var ct=gc(l.contactId); return dvEsc((ct?fn(ct):l.to)+' ('+(l.error||'error')+')'); }).join(', '):'')+'</div></div></div>' : '<div class="dv-muted" style="padding:4px 2px;">Nothing sent yet today.</div>';
   var drafts=ENR.filter(function(e){ var c=dvCamp(e.campaignId); return e.status==='active' && c && !c.live; }).length;
   if(drafts) h+='<div class="dv-note" style="margin-top:12px;">'+drafts+' contact'+(drafts===1?' is':'s are')+' waiting in Draft campaigns — nothing goes to them until the campaign is Live.</div>';
+  if(DV_ANNIV.on && DV_ANNIV.messageId!=null){
+    var av=dvAnnivUpcoming(7);
+    if(av.length) h+='<div class="dv-dayh">Closing anniversaries · next 7 days</div><div class="dv-obx"><div style="flex:1;">'+av.map(function(a){ return '<div><span class="dv-link" onclick="vc('+a.c.id+')">'+dvEsc(fn(a.c))+'</span> <span class="dv-muted">— '+dvWhen(dvMtnMs(a.ds,'12:00'))+' at '+dvTimeLbl(DV_ANNIV.time)+' · '+a.years+' year'+(a.years===1?'':'s')+'</span></div>'; }).join('')+'</div></div>';
+  }
   if(!items.length) return h+'<div class="card" style="padding:30px;text-align:center;margin-top:16px;" ><div class="dv-muted">Nothing scheduled in the next 7 days.</div></div>';
   var lastDay='';
   items.forEach(function(x){
@@ -12572,7 +12681,7 @@ function dripContactSection(cid){
   if(hist.length){
     h+='<div style="font-size:14px;text-transform:uppercase;letter-spacing:1px;color:var(--text3);margin:14px 0 10px;">Campaign history</div><div class="dv-hist">';
     hist.slice(0,40).forEach(function(l){
-      var k=DV_KIND[l.kind]||{i:'•',c:''}, c=dvCamp(l.campaignId), cn=c?' · '+dvEsc(c.name):'', t;
+      var k=DV_KIND[l.kind]||{i:'•',c:''}, c=dvCamp(l.campaignId), cn=c?' · '+dvEsc(c.name):(/^anniversary:/.test(String(l.note||''))?' · Closing anniversary':''), t;
       if(l.kind==='email') t = l.status==='sent' ? 'Email sent'+(l.lang==='es'?' in Spanish':'')+': “'+dvEsc(l.subject||'')+'”'+cn+(l.clicks?' · <b>clicked'+(l.clicks>1?' '+l.clicks+'×':'')+'</b>':'')+(l.messageId?' · <span class="dv-link" onclick="dvViewSent('+l.id+')">View email</span>':'') : '<span style="color:var(--danger);">Email failed</span>: '+dvEsc(l.error||'')+cn;
       else if(l.kind==='reply') t='<b>Replied</b>: “'+dvEsc(l.note||'')+'”'+cn+' → campaign stopped, follow-up task for the team';
       else if(l.kind==='click') t='Clicked a link in “'+dvEsc(l.subject||'')+'”'+(l.note?' <span class="dv-muted">('+dvEsc(String(l.note).replace(/^https?:\/\//,'').slice(0,50))+')</span>':'');
@@ -12964,7 +13073,7 @@ function mtgCancel(id, cid){
 // The app runs inside one closure, so the inline onclick="..." handlers in the drip screens can't
 // see these functions unless they're put on window.
 window.DV = DV;
-Object.assign(window, {ge:ge, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPacePreview:dvAddPacePreview, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTargets:dvAddTargets, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvGroupStarts:dvGroupStarts, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgTeamCals:mtgTeamCals, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
+Object.assign(window, {ge:ge, dvAnnivSet:dvAnnivSet, vc:vc, sp:sp, _msgCompressImage:_msgCompressImage, _msgCurrentHtml:_msgCurrentHtml, _msgEsc:_msgEsc, _msgExec:_msgExec, _msgGenHtml:_msgGenHtml, _msgPreviewRender:_msgPreviewRender, dripContactSection:dripContactSection, dripDel:dripDel, dripMerge:dripMerge, dripMsgById:dripMsgById, dripNextSend:dripNextSend, dripRules:dripRules, dripSave:dripSave, dripSteps:dripSteps, dvAddDays:dvAddDays, dvAddEmail:dvAddEmail, dvAddPacePreview:dvAddPacePreview, dvAddPeople:dvAddPeople, dvAddSelCount:dvAddSelCount, dvAddTargets:dvAddTargets, dvAddTask:dvAddTask, dvCamp:dvCamp, dvCampHtml:dvCampHtml, dvCats:dvCats, dvClose:dvClose, dvCreateCamp:dvCreateCamp, dvDateOf:dvDateOf, dvDayLabel:dvDayLabel, dvDelStep:dvDelStep, dvDelTemplate:dvDelTemplate, dvDeleteCamp:dvDeleteCamp, dvDoAdd:dvDoAdd, dvDoQuick:dvDoQuick, dvDow:dvDow, dvDupTemplate:dvDupTemplate, dvEdBuild:dvEdBuild, dvEdCancel:dvEdCancel, dvEdCommit:dvEdCommit, dvEdFile:dvEdFile, dvEdLang:dvEdLang, dvEdPasteApply:dvEdPasteApply, dvEdPreview:dvEdPreview, dvEdSave:dvEdSave, dvEdTest:dvEdTest, dvEdUseTpl:dvEdUseTpl, dvEdV:dvEdV, dvEditEmail:dvEditEmail, dvEditTask:dvEditTask, dvEditTemplate:dvEditTemplate, dvEnr:dvEnr, dvEnrolled:dvEnrolled, dvEsc:dvEsc, dvFillUnsubBox:dvFillUnsubBox, dvGo:dvGo, dvGroupStarts:dvGroupStarts, dvHealthHtml:dvHealthHtml, dvLangOf:dvLangOf, dvListHtml:dvListHtml, dvLoadHealth:dvLoadHealth, dvLoadUnsubs:dvLoadUnsubs, dvLog:dvLog, dvMe:dvMe, dvModal:dvModal, dvMoveStep:dvMoveStep, dvMsg:dvMsg, dvMsgFor:dvMsgFor, dvMtnMs:dvMtnMs, dvNewCamp:dvNewCamp, dvNormCamps:dvNormCamps, dvObPostpone:dvObPostpone, dvObPreview:dvObPreview, dvObSendNow:dvObSendNow, dvObSkip:dvObSkip, dvOpenEditor:dvOpenEditor, dvOpenSendingControls:dvOpenSendingControls, dvOutboxHtml:dvOutboxHtml, dvOutboxItems:dvOutboxItems, dvPause:dvPause, dvPct:dvPct, dvPeopleHtml:dvPeopleHtml, dvPreviewPeople:dvPreviewPeople, dvProblems:dvProblems, dvQuickAdd:dvQuickAdd, dvRemove:dvRemove, dvRenameCamp:dvRenameCamp, dvRenderAdd:dvRenderAdd, dvRenderAddCount:dvRenderAddCount, dvRenderAddList:dvRenderAddList, dvRenderEditor:dvRenderEditor, dvRenderTask:dvRenderTask, dvRestartFromTop:dvRestartFromTop, dvResubscribe:dvResubscribe, dvResume:dvResume, dvRulesHtml:dvRulesHtml, dvRunNow:dvRunNow, dvSaveCamp:dvSaveCamp, dvSaveEnr:dvSaveEnr, dvSaveTask:dvSaveTask, dvSenderLabel:dvSenderLabel, dvSetLive:dvSetLive, dvSetRule:dvSetRule, dvSetWait:dvSetWait, dvSkipReason:dvSkipReason, dvStats:dvStats, dvStatusHtml:dvStatusHtml, dvStepLabel:dvStepLabel, dvStepsHtml:dvStepsHtml, dvSw:dvSw, dvTemplatesHtml:dvTemplatesHtml, dvThumb:dvThumb, dvTimeLbl:dvTimeLbl, dvToast:dvToast, dvToday:dvToday, dvTogglePick:dvTogglePick, dvTzOff:dvTzOff, dvViewSent:dvViewSent, dvWhen:dvWhen, mkBtnEl:mkBtnEl, msgAddBlock:msgAddBlock, msgDeleteBlock:msgDeleteBlock, msgMoveBlock:msgMoveBlock, msgSetMode:msgSetMode, mtgAccounts:mtgAccounts, mtgCancel:mtgCancel, mtgClientRow:mtgClientRow, mtgCopy:mtgCopy, mtgFor:mtgFor, mtgMyMember:mtgMyMember, mtgOpen:mtgOpen, mtgProv:mtgProv, mtgSave:mtgSave, mtgSection:mtgSection, mtgSetProv:mtgSetProv, mtgTeamCals:mtgTeamCals, mtgWhen:mtgWhen, nowISO:nowISO, openMessageModal:openMessageModal, processDrips:processDrips, renderDrips:renderDrips, renderMeetingsPage:renderMeetingsPage, renderMsgBuilder:renderMsgBuilder, saveMessage:saveMessage, updateDripBadges:updateDripBadges});
 // ===================== END DRIP CAMPAIGNS =====================
 
 

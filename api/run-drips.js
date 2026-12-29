@@ -709,7 +709,7 @@ async function processInbound(result, health) {
         }
         await pauseContact(c.id, 'Replied to another campaign', thread.enrollmentId);
         await logEvent({ kind: 'reply', contactId: c.id, campaignId: thread.campaignId, enrollmentId: thread.enrollmentId, gmailId: ref.id, threadId: m.threadId, subject: subject, note: snippet, fromEmail: fromAddr });
-        await createTask(c.id, cName(c) + ' replied to “' + (camp ? camp.name : 'a campaign') + '” — follow up', '“' + snippet + '” (reply is in ' + (thread.fromEmail || tok.email) + ')', 'hot', null);
+        await createTask(c.id, cName(c) + ' replied to “' + (camp ? camp.name : (thread.campaignId == null ? 'their closing anniversary email' : 'a campaign')) + '” — follow up', '“' + snippet + '” (reply is in ' + (thread.fromEmail || tok.email) + ')', 'hot', null);
         R.replies++;
         continue;
       }
@@ -884,6 +884,84 @@ async function processDrips(result, health) {
   if (Object.keys(tokenCache).length && !Object.values(tokenCache).some(t => t.error)) { health.gmailOk = true; health.gmailError = ''; }
 }
 
+
+// ===================== CLOSING ANNIVERSARY (automatic, yearly) =====================
+// settings.anniversary = { on, messageId, time:'09:00' }. Every year on the day a contact closed
+// (contacts.closeDate, 1+ years ago) they get the chosen template once. Skips unsubscribed contacts,
+// no email, and an address that bounced before. Logged in send_log as kind 'email' with
+// note 'anniversary:YYYY' (no campaign), so clicks, replies and unsubscribes work as usual.
+function annivDate(v) {
+  const t = String(v || '').trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);          // M/D/YYYY from imports
+  if (m) return m[3] + '-' + m[1].padStart(2, '0') + '-' + m[2].padStart(2, '0');
+  return null;
+}
+async function processAnniversaries(result, health) {
+  const A = await getSetting('anniversary');
+  if (!A || !A.on || A.messageId == null) return;
+  const R = result.anniversary = { due: 0, sent: 0, skipped: 0, failed: 0 };
+  const time = /^\d{1,2}:\d{2}$/.test(String(A.time || '')) ? String(A.time).padStart(5, '0') : '09:00';
+  if (nowHmMtn() < time) return;
+  const today = todayMtn(), year = today.slice(0, 4), md = today.slice(5);
+  const leap = (+year % 4 === 0 && +year % 100 !== 0) || +year % 400 === 0;
+  const room = MAX_SENDS_PER_RUN - ((result.drips && result.drips.sent) || 0);
+  if (room <= 0) return;
+
+  const rows = await supaGet('contacts?closeDate=not.is.null&select=id,first,last,email,emails,lang,property,price,closeDate&limit=20000');
+  const due = (Array.isArray(rows) ? rows : []).filter(c => {
+    const d = annivDate(c.closeDate); if (!d || d.slice(0, 4) >= year) return false;
+    let cmd = d.slice(5); if (cmd === '02-29' && !leap) cmd = '02-28';
+    return cmd === md;
+  });
+  R.due = due.length;
+  if (!due.length) return;
+
+  const ids = due.map(c => String(c.id));
+  const unsubs = await supaGet('drip_unsubs?contact_id=in.' + inList(ids) + '&select=contact_id');
+  const unsub = {}; (Array.isArray(unsubs) ? unsubs : []).forEach(u => { unsub[String(u.contact_id)] = true; });
+  const done = await supaGet('send_log?kind=eq.email&status=in.(sent,sending)&note=eq.' + encodeURIComponent('anniversary:' + year) + '&contactId=in.' + inList(ids) + '&select=contactId');
+  const already = {}; (Array.isArray(done) ? done : []).forEach(r => { already[String(r.contactId)] = true; });
+  // Addresses that bounced before: bounce events -> the email they bounced on -> its "to".
+  const bounced = {};
+  const bRows = await supaGet('send_log?kind=eq.bounce&contactId=in.' + inList(ids) + '&threadId=not.is.null&select=contactId,threadId');
+  if (Array.isArray(bRows) && bRows.length) {
+    const tIds = Array.from(new Set(bRows.map(b => b.threadId)));
+    const sentRows = await supaGet('send_log?kind=eq.email&threadId=in.' + inList(tIds) + '&select=contactId,to');
+    (Array.isArray(sentRows) ? sentRows : []).forEach(r => { if (r.to) bounced[String(r.contactId) + '|' + String(r.to).toLowerCase()] = true; });
+  }
+
+  const msgs = await supaGet('drip_messages?id=eq.' + encodeURIComponent(A.messageId) + '&select=id,subject,html,subject_es,html_es');
+  const msg = Array.isArray(msgs) && msgs[0];
+  if (!msg || !msg.html) { health.problems.push('The closing anniversary email has no design — anniversary emails are waiting'); return; }
+  const sender = await getDefaultDripSender();
+  if (!sender) { health.problems.push('No sending account is set for campaigns'); return; }
+  const tok = await getAccessToken(sender);
+  if (tok.error) { health.gmailOk = false; health.gmailError = tok.error; return; }
+
+  let sends = 0;
+  for (const c of due) {
+    if (sends >= room) break;
+    const to = contactEmails(c)[0] || '';
+    if (unsub[String(c.id)] || already[String(c.id)] || !to || bounced[String(c.id) + '|' + to.toLowerCase()]) { R.skipped++; continue; }
+    // Claim first so an overlapping run can't send it twice.
+    const logId = newSmallId();
+    const claim = await fetch(SUPA_URL + '/rest/v1/send_log', { method: 'POST', headers: supaHeaders({ 'Prefer': 'return=minimal' }),
+      body: JSON.stringify([{ id: logId, kind: 'email', status: 'sending', note: 'anniversary:' + year, contactId: c.id, to: to, created_at: new Date().toISOString() }]) });
+    if (!claim.ok) { R.failed++; continue; }
+    const lang = (String(c.lang || '').toLowerCase() === 'es' && msg.html_es) ? 'es' : 'en';
+    const subject = mergeTags(lang === 'es' ? (msg.subject_es || msg.subject) : msg.subject, c);
+    const html = trackLinks(applyUnsubscribe(mergeTags(lang === 'es' ? msg.html_es : msg.html, c), c.id, lang), logId);
+    const sent = await gmailSend(tok.accessToken, to, subject, html, undefined, fromFor(sender));
+    if (sent.error) {
+      await supaPatch('send_log?id=eq.' + logId, { status: 'failed', error: sent.error, subject: subject, lang: lang, messageId: msg.id });
+      health.lastError = sent.error; R.failed++; continue;
+    }
+    await supaPatch('send_log?id=eq.' + logId, { status: 'sent', sentAt: new Date().toISOString(), subject: subject, lang: lang, messageId: msg.id, threadId: sent.threadId || null, gmailId: sent.messageId || null, fromEmail: fromFor(sender) ? SEND_AS.fromEmail : tok.email });
+    sends++; R.sent++;
+  }
+}
 
 // ===================== FOLLOW-UP REMINDERS (internal) =====================
 // A follow-up (task) emails a reminder to the person it's assigned to — or to everyone on the team
@@ -1086,6 +1164,7 @@ export default async function handler(req, res) {
       if (sender) { const t = await getAccessToken(sender); health.senderEmail = (SEND_AS && SEND_AS.ok) ? SEND_AS.fromEmail : (t.email || ''); health.gmailOk = !t.error; health.gmailError = t.error || ''; }
       if (SEND_AS && SEND_AS.problem && !SEND_AS.ok) health.problems.push(SEND_AS.problem);
       await processDrips(result, health);
+      try { await processAnniversaries(result, health); } catch (e) { result.drips.errors.push('Anniversary error: ' + e.message); }
       if (result.drips.sent || result.drips.failed || result.drips.tasks) health.lastSendRun = { at: new Date().toISOString(), sent: result.drips.sent, failed: result.drips.failed, tasks: result.drips.tasks };
     } catch (e) { result.drips.errors.push('Drip error: ' + e.message); health.lastError = e.message; }
   }
