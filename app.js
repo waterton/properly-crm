@@ -472,7 +472,23 @@ async function saveDocument(file, meta){
   };
   DOCS.push(doc);
   if(supaReady) dbSave('documents', [doc]);
+  try{ if(doc.transaction_id!=null && docIsInspection(doc)) markInspectionDone(doc.transaction_id); }catch(e){}
   return doc;
+}
+// An inspection report filed to a deal completes its "home inspection completed" checklist step
+// (and so clears that deadline). Repairs/resolution stays a separate, hand-checked step.
+function docIsInspection(d){ return /inspection/i.test(String(d.doc_type||'')) || /inspection/i.test(String(d.file_name||'')); }
+function markInspectionDone(txId){
+  var tx=TX.find(function(t){ return String(t.id)===String(txId); }); if(!tx) return false;
+  var key = tx.type==='seller' ? 's3_inspection' : 'b3_inspection';
+  tx.steps = tx.steps || {};
+  if(tx.steps[key]) return false;
+  tx.steps[key]=true; saveTX(tx);
+  return true;
+}
+// Deals that already have an inspection report on file get the step checked off (runs on load).
+function backfillInspectionSteps(){
+  DOCS.forEach(function(d){ if(d.transaction_id!=null && docIsInspection(d)){ var tx=TX.find(function(t){ return String(t.id)===String(d.transaction_id); }); if(tx && tx.status!=='closed') markInspectionDone(tx.id); } });
 }
 
 async function openDocument(doc){
@@ -3553,7 +3569,8 @@ var TC_TEMPLATES = {
       {label:'Due diligence deadline tracked',key:'b3_duedilig',hasDate:true,dateField:'dueDiligDate',desc:'Contractual tracking window active.'},
       {label:'Financing deadline tracked',key:'b3_financing',hasDate:true,dateField:'financingDate',desc:'Contractual tracking window active.'},
       {label:'Appraisal',key:'b3_appr',hasDate:true,dateField:'appraisalDate',completion:true,desc:'Appraisal received and reviewed. Check when complete (or when waived / N/A).'},
-      {label:'Home inspection completed & repairs negotiated',key:'b3_inspection',owner:'agent',due:{anchor:'contractDate',offset:7},desc:'Physical inspection performed, report evaluated, and repair addenda executed.'},
+      {label:'Home inspection completed',key:'b3_inspection',owner:'agent',due:{anchor:'contractDate',offset:7},desc:'Physical inspection performed and the report received. Checked off automatically when the inspection report is scanned or uploaded.'},
+      {label:'Repairs negotiated / response submitted',key:'b3_repairs',owner:'agent',due:{anchor:'contractDate',offset:7},desc:'Report evaluated and the repair request / resolution addendum executed (or no repairs requested).'},
       {label:'Title commitment reviewed & confirmed',key:'b3_title',owner:'title',due:{anchor:'contractDate',offset:10},desc:'Preliminary title insurance commitment reviewed for encumbrances.'},
       {label:'Final walkthrough scheduled & completed',key:'b3_walkthrough',owner:'agent',due:{anchor:'closingDate',offset:-1},desc:'Final property condition verification completed with buyer.'},
       {label:'Closing time, utilities, & funds confirmed',key:'b3_closingprep',owner:'tc',due:{anchor:'closingDate',offset:-3},desc:'Signing window locked, utility transfer reminders sent, and final wire figures verified.'},
@@ -3588,7 +3605,8 @@ var TC_TEMPLATES = {
       {label:'Due diligence deadline tracked',key:'s3_duedilig',hasDate:true,dateField:'dueDiligDate',desc:'Contractual tracking window active.'},
       {label:'Financing deadline tracked',key:'s3_financing',hasDate:true,dateField:'financingDate',desc:'Contractual tracking window active.'},
       {label:'Appraisal',key:'s3_appr',hasDate:true,dateField:'appraisalDate',completion:true,desc:"Buyer's appraisal completed and valuation contingency satisfied. Check when complete (or when waived / N/A)."},
-      {label:'Buyer inspection & repair negotiations completed',key:'s3_inspection',owner:'agent',due:{anchor:'contractDate',offset:7},desc:"Buyer's home inspection finalized and resolution addendum successfully executed."},
+      {label:"Buyer's home inspection completed",key:'s3_inspection',owner:'agent',due:{anchor:'contractDate',offset:7},desc:"Buyer's home inspection performed. Checked off automatically when the inspection report is scanned or uploaded."},
+      {label:'Repair negotiations completed / resolution addendum signed',key:'s3_repairs',owner:'agent',due:{anchor:'contractDate',offset:7},desc:"Buyer's repair request answered and the resolution addendum executed (or no repairs requested)."},
       {label:'Title commitment reviewed',key:'s3_title',owner:'title',due:{anchor:'contractDate',offset:10},desc:'Seller title obligations verified clear for transfer.'},
       {label:'Signing date set & utilities reminded',key:'s3_signing',owner:'tc',due:{anchor:'closingDate',offset:-3},desc:'Settlement appointment locked and client reminded to terminate active utility accounts.'},
       {label:'Final walkthrough & funds verification completed',key:'s3_walkthrough',owner:'agent',due:{anchor:'closingDate',offset:-1},desc:'Buyer final walkthrough completed and funds availability confirmed.'},
@@ -3720,7 +3738,10 @@ function materializeWorkflowTasks(txArg){
         var date = _resolveDueDate(tx, step.due);
         if(!date) return;                                        // anchor date not set yet
         if(already){
-          if(already.date!==date){ already.date=date; saveDL(already); changed=true; }  // anchor moved -> reschedule
+          var upd=false;
+          if(already.date!==date){ already.date=date; upd=true; }   // anchor moved -> reschedule
+          if(already.type!==step.label){ already.type=step.label; upd=true; }   // step renamed in the template
+          if(upd){ saveDL(already); changed=true; }
           return;
         }
         var nd = { id:Date.now()+Math.floor(Math.random()*100000), contactId:tx.contactId, transactionId:tx.id,
@@ -11061,7 +11082,8 @@ function finishAuth(user){
     updateNbTC();
     try{ updateInvBadge(); }catch(e){}   // investments "needs attention" count on the sidebar
     if(ok) try{ sweepStaleItems(); }catch(e){}   // auto-remove orphaned/fired items so they can't resurface
-    if(ok) try{ migrateAppraisalSteps(); }catch(e){}   // carry legacy appraisal-done marks onto the new single "Appraisal" step
+    if(ok) try{ migrateAppraisalSteps(); }catch(e){}
+    if(ok) try{ backfillInspectionSteps(); }catch(e){}   // inspection report on file -> "inspection completed" step done   // carry legacy appraisal-done marks onto the new single "Appraisal" step
     if(ok) try{ materializeWorkflowTasks(); }catch(e){}   // generate dated tasks from workflow templates
     restoreTabFromHash();
     // Email-schedule editor now lives on the dashboard; ensure it populates on first load
