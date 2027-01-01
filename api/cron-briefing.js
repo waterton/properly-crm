@@ -82,12 +82,12 @@ module.exports = async function (req, res) {
 
     // ── Load all data ───────────────────────────────────────────────────────
     const [contacts, followups, deadlines, tokens, transactions, notes, documents] = await Promise.all([
-      supa('contacts?select=*'),
-      supa('followups?select=*&done=is.false'),
-      supa('deadlines?select=*'),
+      supaAll('contacts?select=*'),
+      supaAll('followups?select=*&done=is.false'),
+      supaAll('deadlines?select=*'),
       supa('gmail_tokens?select=*'),
-      supa('transactions?select=*'),
-      supa('notes?select=*'),
+      supaAll('transactions?select=*'),
+      supaAll('notes?select=*'),
       supa('documents?select=*').catch(() => []),
     ]);
 
@@ -274,6 +274,18 @@ module.exports = async function (req, res) {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+// The database returns at most 1,000 rows per request — page through so big tables (contacts)
+// are loaded in full. Without this the briefing only saw the first 1,000 contacts.
+async function supaAll(path) {
+  const out = [];
+  for (let offset = 0; offset < 50000; offset += 1000) {
+    const page = await supa(path + (path.indexOf('?') >= 0 ? '&' : '?') + 'order=id.asc&limit=1000&offset=' + offset);
+    if (!Array.isArray(page)) return out.length ? out : page;
+    out.push.apply(out, page);
+    if (page.length < 1000) break;
+  }
+  return out;
+}
 async function supa(path, opts = {}) {
   const url = `${SUPA_URL}/rest/v1/${path}`;
   const r = await fetch(url, {

@@ -696,7 +696,6 @@ async function processInbound(result, health) {
         await supaUpsert('drip_unsubs', [{ contact_id: c.id, email: fromAddr || c.email || '', created_at: new Date().toISOString() }]);
         await supaPatch('enrollments?contactId=eq.' + c.id + '&status=in.(active,paused)', { status: 'unsubscribed', nextSendAt: null, reason: 'Replied asking to stop', updated_at: new Date().toISOString() });
         await logEvent({ kind: 'unsubscribe', contactId: c.id, campaignId: thread ? thread.campaignId : null, enrollmentId: thread ? thread.enrollmentId : null, gmailId: ref.id, threadId: m.threadId, subject: subject, note: snippet });
-        await createTask(c.id, cName(c) + ' asked to stop campaign emails — please double-check', '“' + snippet + '”', 'warn', null);
         R.unsubscribed++;
         continue;
       }
