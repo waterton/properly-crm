@@ -2583,22 +2583,44 @@ function _stepForField(tx, field){
 // A deadline that comes from a transaction checklist step (it has a stepKey) gets a ✓ Done button:
 // it ticks that step on the deal, exactly like checking it in the transaction's checklist, which
 // also retires the deadline. Contract-date deadlines (earnest money, due diligence...) don't get one.
+var DL_DONE_WINDOW = 7;   // the ✓ Done button shows only when the step is overdue or due within this many days
 function dlDoneBtn(d, after){
-  if(!d || !d.stepKey || d.transactionId==null) return null;
+  if(!d || !d.stepKey || d.transactionId==null || !d.date) return null;
   var tx=TX.find(function(t){ return String(t.id)===String(d.transactionId); }); if(!tx) return null;
+  var n=du(d.date); if(n > DL_DONE_WINDOW) return null;
   var b=document.createElement('button');
   b.className='btn btn-p'; b.style.cssText='padding:2px 9px;font-size:12px;white-space:nowrap;';
   b.textContent='✓ Done'; b.title='Tick this step on the transaction checklist';
   b.addEventListener('click', function(e){
     e.stopPropagation();
+    var label=String(d.type||'this step');
+    if(!confirm('Mark “'+label+'” done?'+(n>0?'\n\nIt isn’t due until '+fd(d.date)+' ('+n+' day'+(n===1?'':'s')+' from now).':'')+'\n\nThis ticks it on the transaction checklist.')) return;
     tx.steps = tx.steps || {}; tx.steps[d.stepKey] = true;
     D = D.filter(function(x){ return x.id!==d.id; });           // hide it right away
     if(supaReady) dbDeleteBy('deadlines','id',d.id);
     saveTX(tx); sv();
     try{ renderTC(); }catch(_){}
     if(after) after();
+    dlUndoToast(label, function(){
+      if(tx.steps) delete tx.steps[d.stepKey];
+      saveTX(tx); sv();                                          // re-creates the deadline from the checklist
+      try{ renderTC(); }catch(_){}
+      if(after) after();
+    });
   });
   return b;
+}
+// "Marked done · Undo" message for 10 seconds after a ✓ Done click.
+function dlUndoToast(label, undo){
+  var old=ge('dlUndoToast'); if(old && old.parentNode) old.parentNode.removeChild(old);
+  var t=document.createElement('div'); t.id='dlUndoToast';
+  t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:15px;display:flex;gap:14px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.25);';
+  var msg=document.createElement('span'); msg.textContent='Marked done: '+label; t.appendChild(msg);
+  var u=document.createElement('button'); u.textContent='Undo';
+  u.style.cssText='background:none;border:1px solid currentColor;color:inherit;border-radius:6px;padding:2px 10px;cursor:pointer;font-weight:700;';
+  var timer=setTimeout(function(){ if(t.parentNode) t.parentNode.removeChild(t); }, 10000);
+  u.addEventListener('click', function(){ clearTimeout(timer); if(t.parentNode) t.parentNode.removeChild(t); undo(); });
+  t.appendChild(u); document.body.appendChild(t);
 }
 function dlDoneStep(d){
   if(!d || d.transactionId==null || !d.date) return false;
