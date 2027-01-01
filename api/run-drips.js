@@ -412,7 +412,8 @@ function contactEmails(c) {
   return out.filter(Boolean);
 }
 
-async function processReminders(result) {
+async function processReminders(result, allow) {
+  allow = allow || { client: true, team: true };
   const settings = await supaGet('reminder_settings?limit=100');
   if (!Array.isArray(settings)) {
     result.reminders.errors.push('Could not read reminder_settings (check SUPA_SERVICE_KEY)');
@@ -503,6 +504,8 @@ async function processReminders(result) {
     const c = (Array.isArray(cs) && cs[0]) ? cs[0] : null;
 
     const clientEmails = contactEmails(c);
+    // Client reminders need the "Reminders to clients" switch; personal/client-less ones need "team".
+    if (clientEmails.length ? !allow.client : !allow.team) { result.reminders.skipped++; continue; }
     let to, cc;
     if (clientEmails.length) {
       // Client reminder: To the client, Cc the team so you see the exact message sent.
@@ -1169,7 +1172,15 @@ export default async function handler(req, res) {
   }
 
   // 3. Transaction reminders (separate from drips).
-  try { if (CTRL.master && CTRL.reminders) { await processReminders(result); await processFollowupReminders(result); await processMeetingReminders(result); } }
+  // Reminders are split: "team" (follow-ups and personal reminders - only email the team) and
+  // "clients" (deadline reminders to clients + meeting reminders). Older settings without
+  // teamReminders follow the single Reminders switch.
+  const teamOn = CTRL.teamReminders != null ? !!CTRL.teamReminders : !!CTRL.reminders;
+  try {
+    if (CTRL.master && (CTRL.reminders || teamOn)) await processReminders(result, { client: !!CTRL.reminders, team: teamOn });
+    if (CTRL.master && teamOn) await processFollowupReminders(result);
+    if (CTRL.master && CTRL.reminders) await processMeetingReminders(result);
+  }
   catch (e) { result.reminders.errors.push('Reminder error: ' + e.message); }
 
   try { await setSetting('drip_health', health); } catch (e) {}

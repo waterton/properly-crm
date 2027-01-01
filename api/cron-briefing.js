@@ -219,7 +219,10 @@ module.exports = async function (req, res) {
 
     // ── Send to each connected user ─────────────────────────────────────────
     const results = [];
-    for (const token of tokens) {
+    // Only the people ticked under "Send the briefing to" (missing list = everyone connected).
+    const pick = Array.isArray(CTRL.briefingTo) ? CTRL.briefingTo.map(String) : null;
+    const recipients = (tokens || []).filter(t => !pick || pick.indexOf(String(t.member_id)) !== -1);
+    for (const token of recipients) {
       try {
         const freshToken = await refreshAccessToken(token.refresh_token);
 

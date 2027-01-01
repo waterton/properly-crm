@@ -147,7 +147,7 @@
         <div id="globalSearchResults" style="display:none;position:fixed;top:52px;right:12px;width:min(460px,92vw);max-height:74vh;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 34px rgba(0,0,0,0.45);z-index:1200;padding:6px;"></div>
         <button class="btn btn-p" id="btnAdd" style="display:none;">+ Add</button>
         <button id="themeToggle" title="Theme" style="background:none;border:none;cursor:pointer;font-size:17px;line-height:1;padding:4px 6px;border-radius:6px;">☀️</button>
-        <div style="font-size:11px;color:var(--text3);margin-right:4px;">v25.3</div>
+        <div style="font-size:11px;color:var(--text3);margin-right:4px;">v25.4</div>
         <div class="topbar-user" id="topbarUser" title="Click to sign out" style="cursor:pointer;position:relative;" id="topbarUserBtn">RE</div>
       </div>
     </div>
@@ -205,9 +205,11 @@
             <div style="font-size:13px;color:var(--text3);margin-bottom:14px;line-height:1.5;">Automated outbound email is OFF by default while you test. Turn on the master switch, then choose exactly what may send. <b>Test mode</b> reroutes every message to your test address so real clients never receive anything.</div>
             <label style="display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;margin-bottom:12px;"><input type="checkbox" id="scMaster"> Master &mdash; allow automated sending</label>
             <div style="display:flex;flex-direction:column;gap:9px;margin:4px 0 16px;padding-left:8px;border-left:2px solid var(--border);">
-              <label style="display:flex;align-items:center;gap:8px;font-size:15px;"><input type="checkbox" id="scReminders"> Deadline reminders to clients</label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:15px;"><input type="checkbox" id="scTeamReminders"> Reminders to our team <span style="color:var(--text3);font-size:13px;">(follow-ups, personal reminders — only emails you and the team)</span></label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:15px;"><input type="checkbox" id="scReminders"> Reminders to clients <span style="color:var(--text3);font-size:13px;">(deadline and meeting reminders)</span></label>
               <label style="display:flex;align-items:center;gap:8px;font-size:15px;"><input type="checkbox" id="scDrips"> Drip-campaign emails</label>
               <label style="display:flex;align-items:center;gap:8px;font-size:15px;"><input type="checkbox" id="scBriefing"> Daily briefing digest</label>
+              <div id="scBriefingTo" style="padding-left:26px;font-size:14px;color:var(--text2);"></div>
             </div>
             <label style="display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600;margin-bottom:8px;"><input type="checkbox" id="scTestMode"> Test mode &mdash; reroute all mail to a test address</label>
             <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
@@ -1213,6 +1215,6 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="app.js?v=20261229b"></script>
+<script src="app.js?v=20270101a"></script>
 </body>
 </html>

@@ -11307,18 +11307,39 @@ async function loadSendingControls(){
     SCTRL = v;
     if(ge('scMaster')) ge('scMaster').checked = !!v.master;
     if(ge('scReminders')) ge('scReminders').checked = !!v.reminders;
+    if(ge('scTeamReminders')) ge('scTeamReminders').checked = (v.teamReminders!=null ? !!v.teamReminders : !!v.reminders);
+    scRenderBriefingTo(v.briefingTo);
     if(ge('scDrips')) ge('scDrips').checked = !!v.drips;
     if(ge('scBriefing')) ge('scBriefing').checked = !!v.briefing;
     if(ge('scTestMode')) ge('scTestMode').checked = (v.testMode!==false);
     if(ge('scTestEmail')) ge('scTestEmail').value = v.testEmail||'';
   }catch(e){}
 }
+// Who gets the daily briefing: one checkbox per team member with an email (their connected
+// Gmail account sends them their own copy). Stored as sending_controls.briefingTo = [memberIds];
+// missing = everyone connected (the old behavior).
+function scRenderBriefingTo(sel){
+  var el=ge('scBriefingTo'); if(!el) return;
+  var people=TM.filter(function(m){ return m.email; });
+  if(!people.length){ el.innerHTML=''; return; }
+  var on=function(m){ return !Array.isArray(sel) || sel.map(String).indexOf(String(m.id))!==-1; };
+  el.innerHTML='<div style="margin:2px 0 4px;">Send the briefing to:</div>'+people.map(function(m){
+    return '<label style="display:flex;align-items:center;gap:8px;margin:2px 0;"><input type="checkbox" class="scBrTo" value="'+m.id+'"'+(on(m)?' checked':'')+'> '+_esc(fn(m))+' <span style="color:var(--text3);">'+_esc(m.email)+'</span></label>';
+  }).join('')+'<div style="font-size:12px;color:var(--text3);margin-top:2px;">Each person needs their Gmail connected on the Gmail tab; their copy is sent from their own account.</div>';
+}
+function scReadBriefingTo(){
+  var boxes=document.querySelectorAll('.scBrTo'); if(!boxes.length) return (SCTRL&&SCTRL.briefingTo)||null;
+  return Array.prototype.filter.call(boxes,function(b){ return b.checked; }).map(function(b){ return String(b.value); });
+}
 async function saveSendingControls(){
   if(!supaReady){ alert('Connect to Supabase first.'); return; }
   var val = {
     master: ge('scMaster').checked, reminders: ge('scReminders').checked, drips: ge('scDrips').checked,
-    briefing: ge('scBriefing').checked, testMode: ge('scTestMode').checked, testEmail: (ge('scTestEmail').value||'').trim()
+    teamReminders: ge('scTeamReminders') ? ge('scTeamReminders').checked : ge('scReminders').checked,
+    briefing: ge('scBriefing').checked, testMode: ge('scTestMode').checked, testEmail: (ge('scTestEmail').value||'').trim(),
+    briefingTo: scReadBriefingTo()
   };
+  if(val.briefing && Array.isArray(val.briefingTo) && !val.briefingTo.length){ alert('Pick at least one person to receive the daily briefing (or turn the briefing off).'); return; }
   if(val.master && !val.testMode){ if(!confirm('Master sending is ON and Test mode is OFF — real clients will receive automated emails. Save and go live?')) return; }
   if(val.master && val.testMode && !val.testEmail){ alert('Enter a test address (or turn off Test mode).'); return; }
   try{
