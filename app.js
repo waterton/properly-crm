@@ -1324,6 +1324,7 @@ function rd(){
     info.appendChild(mkDiv('font-size:18px;color:var(--text3);',c?fn(c):''));
     row.appendChild(info);
     row.appendChild(mkDiv('font-family:monospace;font-size:18px;color:var(--text2);',lbl));
+    var dnb=dlDoneBtn(d, function(){ rd(); }); if(dnb){ dnb.style.marginLeft='8px'; row.appendChild(dnb); }
     dlEl.appendChild(row);
   });
   var fuEl=ge('dFollowups');fuEl.innerHTML='';
@@ -2579,6 +2580,26 @@ function _stepForField(tx, field){
   for(var i=0;i<tmpl.length;i++){ var st=tmpl[i].steps||[]; for(var j=0;j<st.length;j++){ if(st[j].dateField===field) return st[j]; } }
   return null;
 }
+// A deadline that comes from a transaction checklist step (it has a stepKey) gets a ✓ Done button:
+// it ticks that step on the deal, exactly like checking it in the transaction's checklist, which
+// also retires the deadline. Contract-date deadlines (earnest money, due diligence...) don't get one.
+function dlDoneBtn(d, after){
+  if(!d || !d.stepKey || d.transactionId==null) return null;
+  var tx=TX.find(function(t){ return String(t.id)===String(d.transactionId); }); if(!tx) return null;
+  var b=document.createElement('button');
+  b.className='btn btn-p'; b.style.cssText='padding:2px 9px;font-size:12px;white-space:nowrap;';
+  b.textContent='✓ Done'; b.title='Tick this step on the transaction checklist';
+  b.addEventListener('click', function(e){
+    e.stopPropagation();
+    tx.steps = tx.steps || {}; tx.steps[d.stepKey] = true;
+    D = D.filter(function(x){ return x.id!==d.id; });           // hide it right away
+    if(supaReady) dbDeleteBy('deadlines','id',d.id);
+    saveTX(tx); sv();
+    try{ renderTC(); }catch(_){}
+    if(after) after();
+  });
+  return b;
+}
 function dlDoneStep(d){
   if(!d || d.transactionId==null || !d.date) return false;
   var tx = TX.find(function(t){ return String(t.id)===String(d.transactionId); });
@@ -2826,6 +2847,7 @@ function rdl(){
       gcalDlBtn.style.cssText='background:rgba(76,142,201,0.1);border:1px solid rgba(76,142,201,0.2);border-radius:5px;padding:2px 6px;cursor:pointer;font-size:11px;color:var(--buyer);font-family:DM Sans,sans-serif;white-space:nowrap;';
       gcalDlBtn.textContent='+ GCal'; gcalDlBtn.title='Add to Google Calendar';
       (function(dl2,tx2){ gcalDlBtn.addEventListener('click',function(e){ e.stopPropagation(); var c5=gc(dl2.contactId); syncToGCal({ title:dlTypeLabel(dl2,tx2)+(c5?' - '+fn(c5):''), date:dl2.date,time:'',type:'deadline', clientName:c5?fn(c5):'', notes:'Deadline from Properly CRM' }, dl2.assignedTo); }); })(d,g.tx);
+      var dnb2=dlDoneBtn(d, function(){ rdl(); }); if(dnb2) right2.insertBefore(dnb2, right2.firstChild);
       right2.appendChild(gcalDlBtn);
       var editBtn2=document.createElement('button');
       editBtn2.style.cssText='background:var(--surface2);border:1px solid var(--border);border-radius:5px;padding:2px 6px;cursor:pointer;font-size:11px;color:var(--text2);font-family:DM Sans,sans-serif;';
